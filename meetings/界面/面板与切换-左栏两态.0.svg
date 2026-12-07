@@ -1,0 +1,92 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="480" viewBox="0 0 960 480" font-family="'Segoe UI','Microsoft YaHei',system-ui,sans-serif">
+  <style>
+    .bg{fill:#f7f8fa}
+    .panel{fill:#fff;stroke:#cfd5df;stroke-width:1.5;rx:10}
+    .bar{fill:#f7f8fa;stroke:#e3e6ec;stroke-width:1;rx:6}
+    .cfg{fill:#fff;stroke:#e8ebf1;stroke-width:1;rx:8}
+    .t{font-size:13px;fill:#1b1f24}
+    .tb{font-size:13px;font-weight:600;fill:#1b1f24}
+    .ts{font-size:11px;fill:#6b7280}
+    .tm{font-size:11px;fill:#6b7280;font-family:ui-monospace,Consolas,monospace}
+    .tab{fill:#f7f8fa;stroke:#e3e6ec;stroke-width:1;rx:6}
+    .tab-on{fill:#3d5afe;stroke:#3d5afe;stroke-width:1;rx:6}
+    .btn{fill:#3d5afe;rx:6}
+    .tbtn{font-size:11px;fill:#fff;font-weight:600}
+    .ghost{fill:#fff;stroke:#dfe3ea;stroke-width:1;rx:5}
+    .switch-on{fill:#3d5afe;rx:9}
+    .switch-off{fill:#d7dbe3;rx:9}
+    .knob{fill:#fff}
+    .cap{font-size:12px;font-weight:600;fill:#3c4149}
+  </style>
+
+  <rect class="bg" width="960" height="480"/>
+
+  <!-- 用户配置 -->
+  <text class="cap" x="40" y="30">用户配置</text>
+  <rect class="panel" x="40" y="44" width="280" height="410"/>
+  <rect class="tab-on" x="52" y="56" width="120" height="30"/>
+  <text class="t" x="72" y="76" fill="#fff">用户配置</text>
+  <rect class="tab" x="176" y="56" width="120" height="30"/>
+  <text class="t" x="196" y="76">外部配置</text>
+
+  <rect class="btn" x="52" y="98" width="244" height="30"/>
+  <text class="tbtn" x="142" y="118">新建配置</text>
+
+  <rect class="cfg" x="52" y="142" width="244" height="60"/>
+  <text class="t" x="66" y="166">只读</text>
+  <text class="ts" x="66" y="188">候选</text>
+  <rect class="switch-on" x="106" y="177" width="28" height="14"/>
+  <circle class="knob" cx="127" cy="184" r="5"/>
+  <rect class="ghost" x="162" y="174" width="58" height="20"/>
+  <text class="ts" x="180" y="188">删除</text>
+  <rect class="ghost" x="226" y="174" width="58" height="20"/>
+  <text class="ts" x="244" y="188">改名</text>
+
+  <rect class="cfg" x="52" y="212" width="244" height="60"/>
+  <text class="t" x="66" y="236">演示</text>
+  <text class="ts" x="66" y="258">候选</text>
+  <rect class="switch-off" x="106" y="247" width="28" height="14"/>
+  <circle class="knob" cx="113" cy="254" r="5"/>
+  <rect class="ghost" x="162" y="244" width="58" height="20"/>
+  <text class="ts" x="180" y="258">删除</text>
+  <rect class="ghost" x="226" y="244" width="58" height="20"/>
+  <text class="ts" x="244" y="258">改名</text>
+
+  <!-- 外部配置 -->
+  <text class="cap" x="380" y="30">外部配置</text>
+  <rect class="panel" x="380" y="44" width="280" height="410"/>
+  <rect class="tab" x="392" y="56" width="120" height="30"/>
+  <text class="t" x="412" y="76">用户配置</text>
+  <rect class="tab-on" x="516" y="56" width="120" height="30"/>
+  <text class="t" x="536" y="76" fill="#fff">外部配置</text>
+
+  <rect class="bar" x="392" y="98" width="244" height="34"/>
+  <text class="t" x="404" y="120">▾ 任务板</text>
+  <text class="tm" x="480" y="120">taskboard</text>
+  <rect class="switch-on" x="586" y="107" width="30" height="16"/>
+  <circle class="knob" cx="608" cy="115" r="6"/>
+
+  <rect class="cfg" x="392" y="138" width="244" height="54"/>
+  <text class="t" x="406" y="162">调查</text>
+  <text class="ts" x="406" y="182">候选</text>
+  <rect class="switch-on" x="446" y="171" width="28" height="14"/>
+  <circle class="knob" cx="467" cy="178" r="5"/>
+
+  <rect class="cfg" x="392" y="198" width="244" height="54"/>
+  <text class="t" x="406" y="222">执行</text>
+  <text class="ts" x="406" y="242">候选</text>
+  <rect class="switch-off" x="446" y="231" width="28" height="14"/>
+  <circle class="knob" cx="453" cy="238" r="5"/>
+
+  <rect class="bar" x="392" y="258" width="244" height="34"/>
+  <text class="t" x="404" y="280">▸ MCP</text>
+  <text class="tm" x="456" y="280">mcp</text>
+  <rect class="switch-on" x="586" y="267" width="30" height="16"/>
+  <circle class="knob" cx="608" cy="275" r="6"/>
+
+  <rect class="bar" x="392" y="298" width="244" height="34"/>
+  <text class="t" x="404" y="320">▸ 用户</text>
+  <text class="tm" x="456" y="320">user</text>
+  <rect class="switch-off" x="586" y="307" width="30" height="16"/>
+  <circle class="knob" cx="594" cy="315" r="6"/>
+</svg>

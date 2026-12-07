@@ -1,0 +1,170 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="820" viewBox="0 0 1280 820" font-family="'Segoe UI','Microsoft YaHei',system-ui,sans-serif">
+  <style>
+    .bg { fill:#f4f5f7; }
+    .card { fill:#ffffff; stroke:#e6e8ee; stroke-width:1; rx:10; }
+    .card-hover { fill:#ffffff; stroke:#e6e8ee; stroke-width:1; rx:10; }
+    .card-sel { fill:#f3f6ff; stroke:#c9d6ff; stroke-width:1.5; rx:10; }
+    .t-title { font-size:20px; font-weight:600; fill:#1b1f24; }
+    .t-h2 { font-size:15px; font-weight:600; fill:#1b1f24; }
+    .t-body { font-size:13px; fill:#1b1f24; }
+    .t-mono { font-size:12px; fill:#6b7280; font-family:ui-monospace,Consolas,monospace; }
+    .t-sub { font-size:12px; fill:#6b7280; }
+    .t-mini { font-size:11px; fill:#8a90a0; }
+    .pill { rx:9; }
+    .pill-blue { fill:#e8efff; }
+    .t-blue { font-size:11px; fill:#3457d5; }
+    .pill-gray { fill:#f1f2f5; }
+    .t-gray { font-size:11px; fill:#6b7280; }
+    .pill-green { fill:#e7f6ee; }
+    .t-green { font-size:11px; fill:#1f7a4d; }
+    .pill-red { fill:#fdecec; }
+    .t-red { font-size:11px; fill:#c0392b; }
+    .btn { rx:8; fill:#3d5afe; }
+    .t-btn { font-size:13px; font-weight:600; fill:#ffffff; }
+    .switch-on { fill:#3d5afe; rx:11; }
+    .switch-off { fill:#d7dbe3; rx:11; }
+    .knob { fill:#ffffff; }
+    .divider { stroke:#eceef3; stroke-width:1; }
+    .shadow { filter:drop-shadow(0 1px 2px rgba(16,24,40,0.06)); }
+  </style>
+
+  <rect class="bg" width="1280" height="820"/>
+
+  <!-- 顶栏 -->
+  <rect x="0" y="0" width="1280" height="64" fill="#ffffff"/>
+  <line class="divider" x1="0" y1="64" x2="1280" y2="64"/>
+  <text class="t-title" x="24" y="40">工具授权</text>
+  <text class="t-sub" x="112" y="40">按组管理可用工具 · 每组一个生效配置</text>
+  <rect class="btn" x="1124" y="16" width="132" height="32"/>
+  <text class="t-btn" x="1140" y="37">打开编辑会话</text>
+
+  <!-- 左：组 -->
+  <rect class="card shadow" x="24" y="88" width="300" height="708"/>
+  <text class="t-h2" x="44" y="120">组</text>
+  <text class="t-mini" x="44" y="138">平铺分类，不参与判定</text>
+
+  <rect class="card" x="40" y="156" width="268" height="60"/>
+  <text class="t-body" x="56" y="182">用户</text>
+  <text class="t-mono" x="56" y="199">user</text>
+  <rect class="switch-on" x="236" y="174" width="40" height="22"/>
+  <circle class="knob" cx="266" cy="185" r="8"/>
+
+  <rect class="card-sel" x="40" y="224" width="268" height="60"/>
+  <text class="t-body" x="56" y="250">MCP</text>
+  <text class="t-mono" x="56" y="267">mcp</text>
+  <rect class="switch-on" x="236" y="242" width="40" height="22"/>
+  <circle class="knob" cx="266" cy="253" r="8"/>
+
+  <rect class="card" x="40" y="292" width="268" height="60"/>
+  <text class="t-body" x="56" y="318">任务板</text>
+  <text class="t-mono" x="56" y="335">taskboard</text>
+  <rect class="switch-off" x="236" y="310" width="40" height="22"/>
+  <circle class="knob" cx="246" cy="321" r="8"/>
+
+  <text class="t-mini" x="44" y="386">组内配置（选中组）</text>
+  <rect class="card" x="40" y="398" width="268" height="44"/>
+  <circle cx="60" cy="420" r="6" fill="#3d5afe"/>
+  <circle cx="60" cy="420" r="2.5" fill="#ffffff"/>
+  <text class="t-body" x="76" y="425">browser/默认</text>
+
+  <rect class="card" x="40" y="448" width="268" height="44"/>
+  <circle cx="60" cy="470" r="6" fill="#ffffff" stroke="#b9c0ca"/>
+  <text class="t-body" x="76" y="475">browser/只读</text>
+
+  <rect class="card" x="40" y="498" width="268" height="44"/>
+  <circle cx="60" cy="520" r="6" fill="#ffffff" stroke="#b9c0ca"/>
+  <text class="t-body" x="76" y="525">演示</text>
+
+  <text class="t-mini" x="44" y="576">在工作：组被拨掉后全局不参与</text>
+
+  <!-- 中：内容 -->
+  <rect class="card shadow" x="344" y="88" width="604" height="708"/>
+
+  <!-- 组头 -->
+  <text class="t-title" x="368" y="128">MCP</text>
+  <text class="t-sub" x="424" y="128">mcp · 每组最多一个生效配置</text>
+  <rect class="pill pill-gray" x="860" y="108" width="68" height="22"/>
+  <text class="t-gray" x="876" y="123">在工作</text>
+
+  <!-- 候选 -->
+  <text class="t-h2" x="368" y="168">候选配置</text>
+
+  <rect class="card-sel" x="368" y="182" width="560" height="64"/>
+  <circle cx="390" cy="214" r="7" fill="#3d5afe"/>
+  <circle cx="390" cy="214" r="3" fill="#ffffff"/>
+  <text class="t-body" x="410" y="210">browser/默认</text>
+  <text class="t-sub" x="410" y="228">白名单 · 2 个工具包含，1 个排除</text>
+  <rect class="pill pill-blue" x="846" y="196" width="66" height="22"/>
+  <text class="t-blue" x="858" y="211">已激活</text>
+
+  <rect class="card" x="368" y="254" width="560" height="64"/>
+  <circle cx="390" cy="286" r="7" fill="#ffffff" stroke="#b9c0ca"/>
+  <text class="t-body" x="410" y="282">browser/只读</text>
+  <text class="t-sub" x="410" y="300">黑名单 · 注册方锁定，不可编辑</text>
+  <rect class="pill pill-gray" x="852" y="268" width="60" height="22"/>
+  <text class="t-gray" x="866" y="283">锁定</text>
+
+  <rect class="card" x="368" y="326" width="560" height="64"/>
+  <circle cx="390" cy="358" r="7" fill="#ffffff" stroke="#b9c0ca"/>
+  <text class="t-body" x="410" y="354">演示</text>
+  <text class="t-sub" x="410" y="372">非候选 · 自建配置引用它即可使用</text>
+
+  <!-- 次级组 -->
+  <line class="divider" x1="368" y1="414" x2="928" y2="414"/>
+  <text class="t-h2" x="368" y="444">次级组</text>
+  <rect class="card" x="368" y="458" width="560" height="46"/>
+  <text class="t-body" x="386" y="486">browser/</text>
+  <text class="t-sub" x="452" y="486">2 个配置 · 点击展开</text>
+  <text class="t-sub" x="880" y="486">▸</text>
+
+  <!-- 生效状态 -->
+  <line class="divider" x1="368" y1="530" x2="928" y2="530"/>
+  <text class="t-h2" x="368" y="560">当前生效</text>
+  <text class="t-body" x="368" y="586">MCP → browser/默认</text>
+  <text class="t-body" x="368" y="608">任务板 → 未激活</text>
+  <rect class="pill pill-red" x="368" y="626" width="560" height="30"/>
+  <text class="t-red" x="384" y="646">write 被 browser/默认 排除：调用将报错，并返回该配置的话术</text>
+
+  <!-- 右：工具 -->
+  <rect class="card shadow" x="972" y="88" width="284" height="708"/>
+  <text class="t-h2" x="992" y="120">工具（browser/默认）</text>
+  <text class="t-mini" x="992" y="140">三态：包含 / 排除 / 无关</text>
+
+  <rect class="card" x="988" y="156" width="252" height="44"/>
+  <text class="t-body" x="1004" y="183">read</text>
+  <rect class="pill pill-green" x="1148" y="168" width="76" height="20"/>
+  <text class="t-green" x="1164" y="182">包含</text>
+
+  <rect class="card" x="988" y="206" width="252" height="44"/>
+  <text class="t-body" x="1004" y="233">write</text>
+  <rect class="pill pill-red" x="1148" y="218" width="76" height="20"/>
+  <text class="t-red" x="1164" y="232">排除</text>
+
+  <rect class="card" x="988" y="256" width="252" height="44"/>
+  <text class="t-body" x="1004" y="283">pwsh</text>
+  <rect class="pill pill-gray" x="1148" y="268" width="76" height="20"/>
+  <text class="t-gray" x="1164" y="282">无关</text>
+
+  <rect class="card" x="988" y="306" width="252" height="44"/>
+  <text class="t-body" x="1004" y="333">edit</text>
+  <rect class="pill pill-gray" x="1148" y="318" width="76" height="20"/>
+  <text class="t-gray" x="1164" y="332">无关</text>
+
+  <rect class="card" x="988" y="356" width="252" height="44"/>
+  <text class="t-body" x="1004" y="383">glob</text>
+  <rect class="pill pill-gray" x="1148" y="368" width="76" height="20"/>
+  <text class="t-gray" x="1164" y="382">无关</text>
+
+  <text class="t-mini" x="992" y="430">无关 = 没有这条边，按模式兜底</text>
+  <text class="t-mini" x="992" y="448">白名单 → 无关即排除</text>
+
+  <!-- 重置 -->
+  <line class="divider" x1="992" y1="474" x2="1236" y2="474"/>
+  <text class="t-mini" x="992" y="500">有脏数据时</text>
+  <rect class="btn" x="992" y="512" width="76" height="32"/>
+  <text class="t-btn" x="1010" y="533">重置</text>
+  <text class="t-mini" x="1084" y="533">未锁：常规按钮</text>
+  <rect class="btn" x="992" y="560" width="32" height="32"/>
+  <text class="t-mini" x="1040" y="581">锁住：正方形</text>
+  <text class="t-mini" x="992" y="614">重置只清脏数据，不动注册方基线</text>
+</svg>

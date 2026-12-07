@@ -1,0 +1,85 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 800" font-family="'Segoe UI','Microsoft YaHei',sans-serif">
+  <rect width="1200" height="800" fill="#f6f7f9"/>
+  <text x="24" y="26" font-size="12" fill="#8a8f98">Tool Admission · 配置编辑器</text>
+
+  <rect x="24" y="44" width="1152" height="732" rx="10" fill="#ffffff" stroke="#e2e4e8"/>
+
+  <!-- 面包屑与标题 -->
+  <text x="48" y="82" font-size="11" fill="#8a8f98">MCP 组  /  browser  /  默认</text>
+  <text x="48" y="112" font-size="17" font-weight="600" fill="#1f2328">browser/默认</text>
+  <rect x="1010" y="86" width="48" height="24" rx="4" fill="#d7dbe2"/>
+  <text x="1020" y="103" font-size="10" fill="#565b63">脏</text>
+  <rect x="1066" y="86" width="96" height="24" rx="6" fill="#1f2328"/>
+  <text x="1078" y="103" font-size="10" fill="#ffffff">重置</text>
+
+  <!-- 模式 -->
+  <text x="48" y="156" font-size="12" font-weight="600" fill="#565b63">模式</text>
+  <rect x="108" y="138" width="92" height="28" rx="6" fill="#3b82f6"/>
+  <text x="130" y="157" font-size="11" fill="#ffffff">白名单</text>
+  <rect x="204" y="138" width="92" height="28" rx="6" fill="#f1f2f4"/>
+  <text x="226" y="157" font-size="11" fill="#565b63">黑名单</text>
+  <text x="312" y="157" font-size="10" fill="#8a8f98">白名单：未列出的工具默认排除；黑名单相反</text>
+
+  <!-- 工具边 -->
+  <text x="48" y="200" font-size="12" font-weight="600" fill="#565b63">工具（三态）</text>
+  <line x1="48" y1="212" x2="1152" y2="212" stroke="#eceef2"/>
+
+  <!-- 行模板 -->
+  <text x="48" y="240" font-size="12" fill="#1f2328">read</text>
+  <rect x="880" y="224" width="72" height="26" rx="5" fill="#e8f5ee"/>
+  <text x="900" y="242" font-size="11" fill="#1e7b45">包含</text>
+  <rect x="956" y="224" width="72" height="26" rx="5" fill="#f1f2f4"/>
+  <text x="976" y="242" font-size="11" fill="#565b63">排除</text>
+  <rect x="1032" y="224" width="72" height="26" rx="5" fill="#f1f2f4"/>
+  <text x="1050" y="242" font-size="11" fill="#565b63">无关</text>
+
+  <text x="48" y="282" font-size="12" fill="#1f2328">write</text>
+  <rect x="880" y="266" width="72" height="26" rx="5" fill="#f1f2f4"/>
+  <text x="900" y="284" font-size="11" fill="#565b63">包含</text>
+  <rect x="956" y="266" width="72" height="26" rx="5" fill="#fdeaea"/>
+  <text x="976" y="284" font-size="11" fill="#c0392b">排除</text>
+  <rect x="1032" y="266" width="72" height="26" rx="5" fill="#f1f2f4"/>
+  <text x="1050" y="284" font-size="11" fill="#565b63">无关</text>
+  <text x="620" y="284" font-size="10" fill="#c0392b">被排除：调用将报错</text>
+
+  <text x="48" y="324" font-size="12" fill="#1f2328">pwsh</text>
+  <rect x="880" y="308" width="72" height="26" rx="5" fill="#f1f2f4"/>
+  <text x="900" y="326" font-size="11" fill="#565b63">包含</text>
+  <rect x="956" y="308" width="72" height="26" rx="5" fill="#f1f2f4"/>
+  <text x="976" y="326" font-size="11" fill="#565b63">排除</text>
+  <rect x="1032" y="308" width="72" height="26" rx="5" fill="#eef3ff"/>
+  <text x="1050" y="326" font-size="11" fill="#3b82f6">无关</text>
+  <text x="620" y="326" font-size="10" fill="#8a8f98">无关：按模式兜底（白名单 → 排除）</text>
+
+  <!-- 引用 -->
+  <text x="48" y="380" font-size="12" font-weight="600" fill="#565b63">引用（包含 / 无关）</text>
+  <rect x="48" y="394" width="300" height="36" rx="6" fill="#fafbfc" stroke="#eceef2"/>
+  <text x="62" y="417" font-size="11" fill="#1f2328">任务板 / 只读</text>
+  <text x="300" y="417" font-size="10" fill="#8a8f98">包含</text>
+  <rect x="360" y="398" width="80" height="28" rx="6" fill="#f1f2f4"/>
+  <text x="376" y="416" font-size="11" fill="#565b63">+ 引用</text>
+
+  <!-- 话术 -->
+  <text x="48" y="472" font-size="12" font-weight="600" fill="#565b63">话术</text>
+  <rect x="48" y="486" width="720" height="96" rx="6" fill="#fafbfc" stroke="#eceef2"/>
+  <text x="62" y="510" font-size="11" fill="#565b63">工具「{tool}」被 MCP/browser/默认 关闭。请询问用户意图。</text>
+  <text x="62" y="532" font-size="10" fill="#8a8f98">留空则使用引擎兜底话术</text>
+
+  <!-- 重置按钮两种样式 -->
+  <text x="820" y="472" font-size="12" font-weight="600" fill="#565b63">重置按钮的两种样式</text>
+
+  <rect x="820" y="490" width="140" height="80" rx="8" fill="#fafbfc" stroke="#eceef2"/>
+  <text x="834" y="514" font-size="11" fill="#565b63">未锁 + 有脏数据</text>
+  <rect x="834" y="526" width="76" height="28" rx="6" fill="#1f2328"/>
+  <text x="850" y="545" font-size="11" fill="#ffffff">重置</text>
+  <text x="920" y="545" font-size="10" fill="#8a8f98">常规按钮</text>
+
+  <rect x="976" y="490" width="160" height="80" rx="8" fill="#fafbfc" stroke="#eceef2"/>
+  <text x="990" y="514" font-size="11" fill="#565b63">锁住 + 有脏数据</text>
+  <rect x="990" y="526" width="28" height="28" rx="3" fill="#1f2328"/>
+  <text x="1030" y="545" font-size="10" fill="#8a8f98">正方形；脏数据保留但不生效</text>
+
+  <!-- 底部 -->
+  <text x="48" y="636" font-size="11" fill="#8a8f98">锁定状态：注册方锁住后，所有编辑控件只读；重置按钮变正方形。</text>
+  <text x="48" y="658" font-size="11" fill="#8a8f98">改动的条目 = 脏数据；点重置只清脏数据，不动注册方基线。</text>
+</svg>

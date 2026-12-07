@@ -1,0 +1,57 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="520" viewBox="0 0 1200 520" font-family="'Segoe UI','Microsoft YaHei',system-ui,sans-serif">
+  <style>
+    .bg{fill:#f4f5f7}
+    .composer{fill:#fff;stroke:#e3e6ec;stroke-width:1;rx:14}
+    .bar{fill:#f7f8fa;stroke:#e3e6ec;stroke-width:1;rx:8}
+    .t{font-size:13px;fill:#1b1f24}
+    .ts{font-size:11px;fill:#6b7280}
+    .menu{fill:#fff;stroke:#e3e6ec;stroke-width:1;rx:10;filter:drop-shadow(0 6px 16px rgba(16,24,40,.12))}
+    .item{fill:#fff}
+    .item-hover{fill:#f2f5ff}
+    .tick{font-size:12px;fill:#3d5afe;font-weight:700}
+    .accent{fill:#eef3ff;stroke:#c6d4ff;stroke-width:1}
+    .cap{font-size:12px;font-weight:600;fill:#3c4149}
+  </style>
+
+  <rect class="bg" width="1200" height="520"/>
+
+  <!-- 左：有候选 -->
+  <text class="cap" x="24" y="28">有候选配置</text>
+
+  <rect class="menu" x="70" y="52" width="200" height="176"/>
+  <text class="ts" x="88" y="76">用户配置</text>
+  <rect class="item" x="80" y="84" width="180" height="30"/>
+  <text class="t" x="96" y="104">不启用</text>
+  <rect class="item-hover" x="80" y="116" width="180" height="30"/>
+  <text class="t" x="96" y="136">只读</text>
+  <text class="tick" x="238" y="136">✓</text>
+  <rect class="item" x="80" y="148" width="180" height="30"/>
+  <text class="t" x="96" y="168">可写</text>
+  <rect class="item" x="80" y="180" width="180" height="30"/>
+  <text class="t" x="96" y="200">演示</text>
+
+  <rect class="composer" x="24" y="356" width="540" height="120"/>
+  <rect class="bar" x="44" y="416" width="34" height="30"/>
+  <text class="t" x="58" y="436">+</text>
+  <rect class="bar" x="92" y="416" width="160" height="30"/>
+  <text class="ts" x="106" y="436">权限：标准模式</text>
+  <rect class="accent" x="262" y="416" width="140" height="30" rx="8"/>
+  <text class="ts" x="276" y="436">工具：只读</text>
+  <text class="ts" x="386" y="436">▾</text>
+
+  <!-- 右：无候选 -->
+  <text class="cap" x="620" y="28">没有候选配置</text>
+
+  <rect class="menu" x="650" y="52" width="300" height="96"/>
+  <text class="t" x="668" y="82">没有自定义配置</text>
+  <text class="ts" x="668" y="106">请去左侧 UI 创建配置使用</text>
+
+  <rect class="composer" x="600" y="356" width="540" height="120"/>
+  <rect class="bar" x="620" y="416" width="34" height="30"/>
+  <text class="t" x="634" y="436">+</text>
+  <rect class="bar" x="668" y="416" width="160" height="30"/>
+  <text class="ts" x="682" y="436">权限：标准模式</text>
+  <rect class="bar" x="838" y="416" width="160" height="30"/>
+  <text class="ts" x="852" y="436">工具：未启用</text>
+  <text class="ts" x="962" y="436">▾</text>
+</svg>

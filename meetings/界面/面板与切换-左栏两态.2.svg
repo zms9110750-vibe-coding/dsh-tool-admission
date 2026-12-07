@@ -1,0 +1,121 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="560" viewBox="0 0 1080 560" font-family="'Segoe UI','Microsoft YaHei',system-ui,sans-serif">
+  <style>
+    .bg{fill:#f7f8fa}
+    .panel{fill:#fff;stroke:#cfd5df;stroke-width:1.5;rx:10}
+    .bar{fill:#f7f8fa;stroke:#e3e6ec;stroke-width:1;rx:6}
+    .row{fill:#fff;stroke:#e8ebf1;stroke-width:1;rx:6}
+    .t{font-size:13px;fill:#1b1f24}
+    .ts{font-size:11px;fill:#6b7280}
+    .tm{font-size:11px;fill:#6b7280;font-family:ui-monospace,Consolas,monospace}
+    .tab{fill:#f7f8fa;stroke:#e3e6ec;stroke-width:1;rx:6}
+    .tab-on{fill:#3d5afe;stroke:#3d5afe;stroke-width:1;rx:6}
+    .ghost{fill:#fff;stroke:#dfe3ea;stroke-width:1;rx:5}
+    .switch-on{fill:#3d5afe;rx:9}
+    .switch-off{fill:#d7dbe3;rx:9}
+    .knob{fill:#fff}
+    .pencil{fill:none;stroke:#6b7280;stroke-width:1.5}
+    .chk{fill:#fff;stroke:#9aa3b2;stroke-width:1.4;rx:3}
+    .chk-on{fill:#3d5afe;stroke:#3d5afe;stroke-width:1.4;rx:3}
+    .cap{font-size:12px;font-weight:600;fill:#3c4149}
+    .btn{fill:#3d5afe;rx:5}
+    .tbtn{font-size:11px;fill:#fff;font-weight:600}
+    .area{fill:#fff;stroke:#dfe3ea;stroke-width:1;rx:6}
+  </style>
+
+  <rect class="bg" width="1080" height="560"/>
+
+  <!-- A 用户配置 普通 -->
+  <text class="cap" x="30" y="28">用户配置 · 普通</text>
+  <rect class="panel" x="30" y="42" width="320" height="490"/>
+  <rect class="tab-on" x="42" y="54" width="130" height="30"/>
+  <text class="t" x="62" y="74" fill="#fff">用户配置</text>
+  <rect class="tab" x="176" y="54" width="130" height="30"/>
+  <text class="t" x="196" y="74">外部配置</text>
+
+  <rect class="bar" x="42" y="96" width="296" height="32"/>
+  <rect class="btn" x="48" y="100" width="86" height="24"/>
+  <text class="tbtn" x="60" y="116">新建配置</text>
+  <rect class="ghost" x="142" y="100" width="86" height="24"/>
+  <text class="ts" x="154" y="116">多选删除</text>
+
+  <rect class="row" x="42" y="140" width="296" height="36"/>
+  <path class="pencil" transform="translate(50 146) scale(0.62)" d="M17 3a2.828 2.828 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5L17 3z"/>
+  <text class="t" x="74" y="163">只读</text>
+  <rect class="switch-on" x="290" y="150" width="30" height="16"/>
+  <circle class="knob" cx="312" cy="158" r="6"/>
+
+  <rect class="row" x="42" y="182" width="296" height="36"/>
+  <path class="pencil" transform="translate(50 188) scale(0.62)" d="M17 3a2.828 2.828 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5L17 3z"/>
+  <text class="t" x="74" y="205">演示</text>
+  <rect class="switch-off" x="290" y="192" width="30" height="16"/>
+  <circle class="knob" cx="298" cy="200" r="6"/>
+
+  <text class="ts" x="42" y="392">拒绝话术</text>
+  <rect class="area" x="42" y="402" width="296" height="110"/>
+  <text class="ts" x="54" y="424">工具「{tool}」被本配置关闭。</text>
+  <text class="ts" x="54" y="444">请询问用户意图，听从指令。</text>
+  <text class="ts" x="54" y="474">（置底、5 行高；列表在它上方滚动）</text>
+
+  <!-- B 用户配置 多选 -->
+  <text class="cap" x="380" y="28">用户配置 · 多选删除</text>
+  <rect class="panel" x="380" y="42" width="320" height="490"/>
+  <rect class="tab-on" x="392" y="54" width="130" height="30"/>
+  <text class="t" x="412" y="74" fill="#fff">用户配置</text>
+  <rect class="tab" x="526" y="54" width="130" height="30"/>
+  <text class="t" x="546" y="74">外部配置</text>
+
+  <rect class="bar" x="392" y="96" width="296" height="32"/>
+  <rect class="btn" x="398" y="100" width="86" height="24"/>
+  <text class="tbtn" x="410" y="116">删除 2 个</text>
+  <rect class="ghost" x="492" y="100" width="60" height="24"/>
+  <text class="ts" x="506" y="116">取消</text>
+
+  <rect class="row" x="392" y="140" width="296" height="36"/>
+  <rect class="chk-on" x="402" y="150" width="16" height="16"/>
+  <path d="M405 157 l4 4 l6 -8" stroke="#fff" stroke-width="2" fill="none"/>
+  <text class="t" x="430" y="163">只读</text>
+
+  <rect class="row" x="392" y="182" width="296" height="36"/>
+  <rect class="chk-on" x="402" y="192" width="16" height="16"/>
+  <path d="M405 199 l4 4 l6 -8" stroke="#fff" stroke-width="2" fill="none"/>
+  <text class="t" x="430" y="205">演示</text>
+
+  <rect class="row" x="392" y="224" width="296" height="36"/>
+  <rect class="chk" x="402" y="234" width="16" height="16"/>
+  <text class="t" x="430" y="247">调研</text>
+
+  <text class="ts" x="392" y="290">多选态下不显示话术框</text>
+
+  <!-- C 外部配置 -->
+  <text class="cap" x="730" y="28">外部配置</text>
+  <rect class="panel" x="730" y="42" width="320" height="490"/>
+  <rect class="tab" x="742" y="54" width="130" height="30"/>
+  <text class="t" x="762" y="74">用户配置</text>
+  <rect class="tab-on" x="876" y="54" width="130" height="30"/>
+  <text class="t" x="896" y="74" fill="#fff">外部配置</text>
+
+  <rect class="bar" x="742" y="96" width="296" height="34"/>
+  <text class="t" x="754" y="118">▾ 任务板</text>
+  <text class="tm" x="830" y="118">taskboard</text>
+  <rect class="switch-on" x="996" y="105" width="30" height="16"/>
+  <circle class="knob" cx="1018" cy="113" r="6"/>
+
+  <rect class="row" x="742" y="136" width="296" height="34"/>
+  <text class="t" x="756" y="158">调查</text>
+  <rect class="row" x="742" y="176" width="296" height="34"/>
+  <text class="t" x="756" y="198">执行</text>
+
+  <rect class="bar" x="742" y="216" width="296" height="34"/>
+  <text class="t" x="754" y="238">▸ MCP</text>
+  <text class="tm" x="810" y="238">mcp</text>
+  <rect class="switch-on" x="996" y="225" width="30" height="16"/>
+  <circle class="knob" cx="1018" cy="233" r="6"/>
+
+  <rect class="bar" x="742" y="256" width="296" height="34"/>
+  <text class="t" x="754" y="278">▸ 用户</text>
+  <text class="tm" x="810" y="278">user</text>
+  <rect class="switch-off" x="996" y="265" width="30" height="16"/>
+  <circle class="knob" cx="1004" cy="273" r="6"/>
+
+  <text class="ts" x="742" y="320">外部配置：无话术框，用户改不动</text>
+</svg>

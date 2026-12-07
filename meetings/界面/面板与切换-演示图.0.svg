@@ -1,0 +1,164 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="820" viewBox="0 0 1280 820" font-family="'Segoe UI','Microsoft YaHei',system-ui,sans-serif">
+  <style>
+    .bg{fill:#f4f5f7}
+    .panel{fill:#fff;stroke:#e3e6ec;stroke-width:1;rx:10}
+    .grp{fill:#fff;stroke:#dde2ea;stroke-width:1.2;rx:8}
+    .grp-sel{fill:#f7f9ff;stroke:#c6d4ff;stroke-width:1.6;rx:8}
+    .row{fill:#fbfcfe;stroke:#eceef3;stroke-width:1;rx:6}
+    .row-cfg{fill:#fff;stroke:#e8ebf1;stroke-width:1;rx:6}
+    .tab{fill:#f7f8fa;stroke:#e3e6ec;stroke-width:1;rx:6}
+    .tab-on{fill:#3d5afe;stroke:#3d5afe;stroke-width:1;rx:6}
+    .chip{fill:#f1f3f7;stroke:#e3e6ec;stroke-width:1;rx:12}
+    .chip-on{fill:#eef3ff;stroke:#c6d4ff;stroke-width:1.2;rx:12}
+    .node{fill:#fff;stroke:#dfe3ea;stroke-width:1.2;rx:8}
+    .node-cfg{fill:#f4f7ff;stroke:#c6d4ff;stroke-width:1.2;rx:8}
+    .t{font-size:13px;fill:#1b1f24}
+    .tb{font-size:13px;font-weight:600;fill:#1b1f24}
+    .ts{font-size:11px;fill:#6b7280}
+    .tm{font-size:11px;fill:#6b7280;font-family:ui-monospace,Consolas,monospace}
+    .lbl{font-size:10px;fill:#8a90a0}
+    .edge{stroke:#98a1af;stroke-width:1.6;fill:none}
+    .box{fill:#fff;stroke:#b9c0ca;stroke-width:1.4;rx:4}
+    .box-data{fill:#e9ebef;stroke:#111;stroke-width:1.6;rx:4}
+    .box-white{fill:#fdecec;stroke:#e05a5a;stroke-width:1.4;rx:4}
+    .switch-on{fill:#3d5afe;rx:9}
+    .switch-off{fill:#d7dbe3;rx:9}
+    .knob{fill:#fff}
+    .btn{fill:#3d5afe;rx:6}
+    .tbtn{font-size:11px;fill:#fff;font-weight:600}
+    .divider{stroke:#eceef3;stroke-width:1}
+  </style>
+
+  <rect class="bg" width="1280" height="820"/>
+
+  <!-- 左 -->
+  <rect class="panel" x="24" y="24" width="320" height="772"/>
+  <rect class="grp-sel" x="36" y="36" width="296" height="104"/>
+  <text class="tb" x="50" y="60">任务板</text>
+  <text class="tm" x="98" y="60">taskboard</text>
+  <text class="lbl" x="50" y="82">次级组：卡级 · 全局</text>
+  <text class="lbl" x="50" y="102">操作区</text>
+  <rect class="switch-on" x="50" y="110" width="36" height="18"/>
+  <circle class="knob" cx="78" cy="119" r="7"/>
+  <text class="ts" x="92" y="123">在工作</text>
+  <rect class="btn" x="206" y="108" width="66" height="22"/>
+  <text class="tbtn" x="218" y="123">+ 配置</text>
+
+  <rect class="row" x="48" y="152" width="272" height="26"/>
+  <text class="ts" x="60" y="170">▾ 卡级/</text>
+  <rect class="row-cfg" x="60" y="182" width="260" height="34"/>
+  <circle cx="74" cy="199" r="5" fill="#3d5afe"/>
+  <text class="t" x="88" y="204">调查</text>
+  <rect class="switch-on" x="228" y="190" width="32" height="16"/>
+  <circle class="knob" cx="252" cy="198" r="6"/>
+  <rect class="row-cfg" x="60" y="220" width="260" height="34"/>
+  <circle cx="74" cy="237" r="5" fill="#fff" stroke="#b9c0ca"/>
+  <text class="t" x="88" y="242">执行</text>
+  <rect class="switch-on" x="228" y="228" width="32" height="16"/>
+  <circle class="knob" cx="252" cy="236" r="6"/>
+
+  <rect class="row" x="48" y="262" width="272" height="26"/>
+  <text class="ts" x="60" y="280">▾ 全局/</text>
+  <rect class="row-cfg" x="60" y="292" width="260" height="34"/>
+  <circle cx="74" cy="309" r="5" fill="#fff" stroke="#b9c0ca"/>
+  <text class="t" x="88" y="314">演示</text>
+  <rect class="switch-off" x="228" y="300" width="32" height="16"/>
+  <circle class="knob" cx="236" cy="308" r="6"/>
+
+  <rect class="grp" x="36" y="344" width="296" height="104"/>
+  <text class="tb" x="50" y="368">MCP</text>
+  <text class="tm" x="86" y="368">mcp</text>
+  <text class="lbl" x="50" y="390">次级组：browser</text>
+  <text class="lbl" x="50" y="410">操作区</text>
+  <rect class="switch-on" x="50" y="418" width="36" height="18"/>
+  <circle class="knob" cx="78" cy="427" r="7"/>
+  <text class="ts" x="92" y="431">在工作</text>
+  <rect class="btn" x="206" y="416" width="66" height="22"/>
+  <text class="tbtn" x="218" y="431">+ 配置</text>
+
+  <rect class="grp" x="36" y="460" width="296" height="104"/>
+  <text class="tb" x="50" y="484">用户</text>
+  <text class="tm" x="84" y="484">user</text>
+  <text class="lbl" x="50" y="506">次级组：默认</text>
+  <text class="lbl" x="50" y="526">操作区</text>
+  <rect class="switch-on" x="50" y="534" width="36" height="18"/>
+  <circle class="knob" cx="78" cy="543" r="7"/>
+  <text class="ts" x="92" y="547">在工作</text>
+  <rect class="btn" x="206" y="532" width="66" height="22"/>
+  <text class="tbtn" x="218" y="547">+ 配置</text>
+
+  <rect class="row" x="36" y="580" width="296" height="200"/>
+
+  <!-- 中 -->
+  <rect class="panel" x="360" y="24" width="676" height="772"/>
+  <rect class="tab" x="374" y="38" width="88" height="30"/>
+  <text class="t" x="398" y="58">用户</text>
+  <rect class="tab" x="468" y="38" width="88" height="30"/>
+  <text class="t" x="492" y="58">MCP</text>
+  <rect class="tab-on" x="562" y="38" width="88" height="30"/>
+  <text class="t" x="586" y="58" fill="#ffffff">任务板</text>
+
+  <rect class="chip-on" x="374" y="78" width="90" height="24"/>
+  <text class="ts" x="386" y="94">☑ 卡级/</text>
+  <rect class="chip" x="470" y="78" width="90" height="24"/>
+  <text class="ts" x="482" y="94">☐ 全局/</text>
+
+  <rect class="node-cfg" x="392" y="150" width="150" height="44"/>
+  <text class="t" x="408" y="177">卡级/调查</text>
+
+  <rect class="node-cfg" x="392" y="236" width="150" height="44"/>
+  <text class="t" x="408" y="263">卡级/执行</text>
+
+  <rect class="node" x="700" y="150" width="180" height="44"/>
+  <text class="ts" x="716" y="177">用户/只读</text>
+
+  <path class="edge" d="M542 258 C 610 258, 620 172, 700 172"/>
+  <text class="lbl" x="596" y="206">引用（包含）</text>
+
+  <line class="divider" x1="374" y1="330" x2="1022" y2="330"/>
+  <text class="tb" x="374" y="356">拓扑序</text>
+  <text class="ts" x="374" y="382">1　用户/只读　无引用</text>
+  <text class="ts" x="374" y="406">2　卡级/调查　引用 用户/只读</text>
+  <text class="ts" x="374" y="430">3　卡级/执行　引用 卡级/调查</text>
+
+  <rect class="row" x="374" y="620" width="648" height="140"/>
+  <text class="tb" x="390" y="648">当前生效</text>
+  <text class="ts" x="390" y="674">任务板 → 卡级/调查　　用户 → 未激活</text>
+  <text class="ts" x="390" y="698" fill="#c0392b">write 被 卡级/调查 排除</text>
+  <text class="ts" x="390" y="722">调用报错，并给出该配置的话术</text>
+
+  <!-- 右 -->
+  <rect class="panel" x="1052" y="24" width="204" height="772"/>
+  <rect class="tab-on" x="1064" y="38" width="88" height="26"/>
+  <text class="ts" x="1076" y="56" fill="#ffffff">白名单</text>
+  <rect class="tab" x="1156" y="38" width="88" height="26"/>
+  <text class="ts" x="1168" y="56">黑名单</text>
+  <line class="divider" x1="1064" y1="76" x2="1244" y2="76"/>
+
+  <rect class="box-data" x="1064" y="90" width="16" height="16"/>
+  <path d="M1067 98 l4 4 l6 -8" stroke="#111" stroke-width="2" fill="none"/>
+  <text class="t" x="1090" y="103">read</text>
+
+  <rect class="box-data" x="1064" y="118" width="16" height="16"/>
+  <path d="M1068 122 l8 8 M1076 122 l-8 8" stroke="#111" stroke-width="2" fill="none"/>
+  <text class="t" x="1090" y="131">write</text>
+
+  <rect class="box-white" x="1064" y="146" width="16" height="16"/>
+  <path d="M1068 150 l8 8 M1076 150 l-8 8" stroke="#e05a5a" stroke-opacity="0.45" stroke-width="2" fill="none"/>
+  <text class="t" x="1090" y="159">pwsh</text>
+
+  <rect class="box-white" x="1064" y="174" width="16" height="16"/>
+  <path d="M1068 178 l8 8 M1076 178 l-8 8" stroke="#e05a5a" stroke-opacity="0.45" stroke-width="2" fill="none"/>
+  <text class="t" x="1090" y="187">edit</text>
+
+  <rect class="box-white" x="1064" y="202" width="16" height="16"/>
+  <path d="M1068 206 l8 8 M1076 206 l-8 8" stroke="#e05a5a" stroke-opacity="0.45" stroke-width="2" fill="none"/>
+  <text class="t" x="1090" y="215">glob</text>
+
+  <rect class="box-white" x="1064" y="230" width="16" height="16"/>
+  <path d="M1067 238 l2 2 l4 -5" stroke="#e05a5a" stroke-opacity="0.45" stroke-width="1.6" fill="none"/>
+  <text class="t" x="1090" y="243">grep</text>
+
+  <rect class="btn" x="1064" y="700" width="70" height="28"/>
+  <text class="tbtn" x="1080" y="719">重置</text>
+</svg>

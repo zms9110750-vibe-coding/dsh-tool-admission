@@ -1,0 +1,108 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1400" height="860" viewBox="0 0 1400 860" font-family="'Segoe UI','Microsoft YaHei',system-ui,sans-serif">
+  <style>
+    .bg{fill:#f7f8fa}
+    .root{fill:#eef3ff;stroke:#3d5afe;stroke-width:1.6;rx:8}
+    .l1{fill:#fff;stroke:#1b1f24;stroke-width:1.4;rx:8}
+    .l2{fill:#fff;stroke:#c9d0da;stroke-width:1.1;rx:6}
+    .l3{fill:#fbfcfe;stroke:#dfe3ea;stroke-width:1;rx:5}
+    .t{font-size:13px;fill:#1b1f24}
+    .tb{font-size:13px;font-weight:600;fill:#1b1f24}
+    .ts{font-size:11px;fill:#6b7280}
+    .ln{stroke:#b9c0ca;stroke-width:1.2;fill:none}
+    .cap{font-size:12px;font-weight:600;fill:#3c4149}
+  </style>
+
+  <rect class="bg" width="1400" height="860"/>
+  <text class="cap" x="24" y="26">组件树 · ToolAdmissionPanel</text>
+
+  <!-- 根 -->
+  <rect class="root" x="600" y="40" width="200" height="34"/>
+  <text class="tb" x="620" y="62">ToolAdmissionPanel</text>
+
+  <!-- 主干 -->
+  <path class="ln" d="M700 74 V96 H140 V120"/>
+  <path class="ln" d="M700 96 H480 V120"/>
+  <path class="ln" d="M700 96 H840 V120"/>
+  <path class="ln" d="M700 96 H1200 V120"/>
+
+  <!-- 左栏 -->
+  <rect class="l1" x="60" y="120" width="160" height="30"/>
+  <text class="t" x="76" y="140">LeftPane</text>
+  <path class="ln" d="M140 150 V170"/>
+  <rect class="l2" x="60" y="170" width="160" height="26"/>
+  <text class="ts" x="74" y="188">PaneTabs</text>
+  <rect class="l2" x="60" y="202" width="160" height="26"/>
+  <text class="ts" x="74" y="220">UserConfigs</text>
+  <rect class="l2" x="60" y="234" width="160" height="26"/>
+  <text class="ts" x="74" y="252">ExternalConfigs</text>
+
+  <path class="ln" d="M220 215 H240 V300"/>
+  <rect class="l3" x="240" y="270" width="170" height="26"/>
+  <text class="ts" x="254" y="288">ActionBar</text>
+  <rect class="l3" x="240" y="302" width="170" height="26"/>
+  <text class="ts" x="254" y="320">ConfigList</text>
+  <rect class="l3" x="240" y="334" width="170" height="26"/>
+  <text class="ts" x="254" y="352">MessageEditor</text>
+  <path class="ln" d="M410 315 H430 V330"/>
+  <rect class="l3" x="430" y="316" width="150" height="26"/>
+  <text class="ts" x="444" y="334">ConfigRow</text>
+
+  <path class="ln" d="M220 247 H240 V386"/>
+  <rect class="l3" x="240" y="380" width="170" height="26"/>
+  <text class="ts" x="254" y="398">GroupBar</text>
+  <rect class="l3" x="240" y="412" width="170" height="26"/>
+  <text class="ts" x="254" y="430">ConfigRowReadonly</text>
+
+  <!-- 中栏 -->
+  <rect class="l1" x="400" y="120" width="160" height="30"/>
+  <text class="t" x="416" y="140">MiddlePane</text>
+  <path class="ln" d="M480 150 V170"/>
+  <rect class="l2" x="400" y="170" width="160" height="26"/>
+  <text class="ts" x="414" y="188">GroupTabs</text>
+  <rect class="l2" x="400" y="202" width="160" height="26"/>
+  <text class="ts" x="414" y="220">SubGroupTabs</text>
+  <rect class="l2" x="400" y="234" width="160" height="26"/>
+  <text class="ts" x="414" y="252">GraphCanvas</text>
+  <rect class="l2" x="400" y="266" width="160" height="26"/>
+  <text class="ts" x="414" y="284">CycleBanner</text>
+
+  <path class="ln" d="M560 247 H580 V296"/>
+  <rect class="l3" x="580" y="280" width="150" height="26"/>
+  <text class="ts" x="594" y="298">ConfigCard</text>
+  <rect class="l3" x="580" y="312" width="150" height="26"/>
+  <text class="ts" x="594" y="330">DirtyMark</text>
+
+  <!-- 右栏 -->
+  <rect class="l1" x="760" y="120" width="160" height="30"/>
+  <text class="t" x="776" y="140">RightPane</text>
+  <path class="ln" d="M840 150 V170"/>
+  <rect class="l2" x="760" y="170" width="160" height="26"/>
+  <text class="ts" x="774" y="188">ModeBar</text>
+  <rect class="l2" x="760" y="202" width="160" height="26"/>
+  <text class="ts" x="774" y="220">ToolList</text>
+  <rect class="l2" x="760" y="234" width="160" height="26"/>
+  <text class="ts" x="774" y="252">FilterBar</text>
+
+  <path class="ln" d="M920 215 H940 V296"/>
+  <rect class="l3" x="940" y="280" width="150" height="26"/>
+  <text class="ts" x="954" y="298">ToolRow</text>
+
+  <path class="ln" d="M920 247 H940 V346"/>
+  <rect class="l3" x="940" y="330" width="150" height="26"/>
+  <text class="ts" x="954" y="348">SearchInput</text>
+  <rect class="l3" x="940" y="362" width="150" height="26"/>
+  <text class="ts" x="954" y="380">MetaToggle ×4</text>
+
+  <!-- 会话切换器 -->
+  <rect class="l1" x="1120" y="120" width="180" height="30"/>
+  <text class="t" x="1136" y="140">SessionSwitcher</text>
+  <rect class="l3" x="1120" y="170" width="180" height="26"/>
+  <text class="ts" x="1134" y="188">面板外 · 输入区</text>
+
+  <!-- 状态说明 -->
+  <rect class="l3" x="60" y="500" width="1240" height="300"/>
+  <text class="ts" x="80" y="528">状态归属：选中配置 → 面板；用户/外部标签 → LeftPane；多选态 → UserConfigs；组/次级组 → MiddlePane；</text>
+  <text class="ts" x="80" y="552">工具三态、搜索、筛选 → RightPane；当前激活配置 → 面板外。</text>
+  <text class="ts" x="80" y="584">数据流：面板层统一取数与订阅事件，按栏分发；子组件只发回调，不直接调接口。</text>
+  <text class="ts" x="80" y="616">ConfigCard 的四种外观（普通/当前/已引用/红卡）是同一组件的外观差异，不拆分。</text>
+</svg>

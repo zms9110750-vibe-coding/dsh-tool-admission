@@ -1,0 +1,159 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1400" height="1000" viewBox="0 0 1400 1000" font-family="'Segoe UI','Microsoft YaHei',system-ui,sans-serif">
+  <style>
+    .bg{fill:#f7f8fa}
+    .panel{fill:#fff;stroke:#cfd5df;stroke-width:1.5;rx:10}
+    .dash{fill:none;stroke:#8a90a0;stroke-width:1.2;stroke-dasharray:5 4}
+    .row{fill:#fbfcfe;stroke:#dfe3ea;stroke-width:1;rx:5}
+    .node{fill:#f4f7ff;stroke:#c6d4ff;stroke-width:1.4;rx:8}
+    .t{font-size:13px;fill:#1b1f24}
+    .tb{font-size:13px;font-weight:600;fill:#1b1f24}
+    .ts{font-size:11px;fill:#6b7280}
+    .lbl{font-size:10px;fill:#8a90a0}
+    .num{fill:#3d5afe}
+    .nt{font-size:11px;fill:#fff;font-weight:700;text-anchor:middle}
+    .note{font-size:12px;fill:#3c4149}
+    .edge{stroke:#98a1af;stroke-width:1.6;fill:none}
+    .box{fill:#fff;stroke:#b9c0ca;stroke-width:1.4;rx:4}
+    .box-data{fill:#e9ebef;stroke:#111;stroke-width:1.6;rx:4}
+    .box-white{fill:#fdecec;stroke:#e05a5a;stroke-width:1.4;rx:4}
+    .switch-on{fill:#3d5afe;rx:8}
+    .switch-off{fill:#d7dbe3;rx:8}
+    .knob{fill:#fff}
+    .tab{fill:#f7f8fa;stroke:#dfe3ea;stroke-width:1;rx:6}
+    .tab-on{fill:#3d5afe;stroke:#3d5afe;stroke-width:1;rx:6}
+    .chip{fill:#f1f3f7;stroke:#dfe3ea;stroke-width:1;rx:12}
+    .chip-on{fill:#eef3ff;stroke:#c6d4ff;stroke-width:1.2;rx:12}
+  </style>
+
+  <rect class="bg" width="1400" height="1000"/>
+  <text x="24" y="24" font-size="14" font-weight="600" fill="#1b1f24">工具授权 · 界面结构注释</text>
+
+  <!-- ========== 左侧 ========== -->
+  <rect class="panel" x="24" y="40" width="320" height="640"/>
+  <text class="tb" x="40" y="64">配置列表（按组折叠）</text>
+
+  <!-- 组卡三行 -->
+  <rect class="dash" x="36" y="78" width="296" height="108"/>
+  <line class="edge" x1="36" y1="114" x2="332" y2="114" stroke-width="1"/>
+  <line class="edge" x1="36" y1="150" x2="332" y2="150" stroke-width="1"/>
+  <text class="tb" x="50" y="102">任务板</text>
+  <text class="ts" x="98" y="102" font-family="ui-monospace,Consolas,monospace">taskboard</text>
+  <text class="lbl" x="50" y="135">第二行：次级组</text>
+  <text class="lbl" x="50" y="172">第三行：操作区（在工作 / + 配置）</text>
+  <rect class="switch-on" x="50" y="156" width="34" height="16"/>
+  <circle class="knob" cx="76" cy="164" r="6"/>
+
+  <!-- 配置行 -->
+  <rect class="row" x="48" y="196" width="272" height="30"/>
+  <text class="ts" x="62" y="216">▾ 卡级/</text>
+  <rect class="row" x="60" y="230" width="260" height="30"/>
+  <circle cx="74" cy="245" r="4.5" fill="#3d5afe"/>
+  <text class="t" x="88" y="250">调查</text>
+  <rect class="switch-on" x="226" y="237" width="32" height="16"/>
+  <circle class="knob" cx="250" cy="245" r="6"/>
+  <rect class="row" x="60" y="264" width="260" height="30"/>
+  <circle cx="74" cy="279" r="4.5" fill="#fff" stroke="#b9c0ca"/>
+  <text class="t" x="88" y="284">执行</text>
+  <rect class="switch-off" x="226" y="271" width="32" height="16"/>
+  <circle class="knob" cx="234" cy="279" r="6"/>
+
+  <text class="lbl" x="48" y="320">配置行右侧：候选开关</text>
+
+  <rect class="dash" x="36" y="336" width="296" height="104"/>
+  <text class="tb" x="50" y="360">MCP</text>
+  <text class="lbl" x="50" y="392">第二行：次级组 browser</text>
+  <text class="lbl" x="50" y="424">第三行：操作区</text>
+
+  <!-- 数字 1、2 -->
+  <circle class="num" cx="352" cy="94" r="11"/><text class="nt" x="352" y="98">1</text>
+  <circle class="num" cx="352" cy="246" r="11"/><text class="nt" x="352" y="250">2</text>
+
+  <!-- ========== 中 ========== -->
+  <rect class="panel" x="384" y="40" width="676" height="640"/>
+  <text class="tb" x="400" y="64">引用操作面板</text>
+
+  <rect class="tab-on" x="400" y="78" width="86" height="28"/>
+  <text class="ts" x="422" y="96" fill="#fff">用户</text>
+  <rect class="tab" x="490" y="78" width="86" height="28"/>
+  <text class="ts" x="512" y="96">MCP</text>
+  <rect class="tab" x="580" y="78" width="86" height="28"/>
+  <text class="ts" x="602" y="96">任务板</text>
+
+  <rect class="chip-on" x="400" y="114" width="86" height="22"/>
+  <text class="lbl" x="410" y="129">☑ 卡级/</text>
+  <rect class="chip" x="492" y="114" width="86" height="22"/>
+  <text class="lbl" x="502" y="129">☐ 全局/</text>
+
+  <text class="lbl" x="400" y="164">画布：只画当前组 + 当前次级组内的配置引用</text>
+
+  <rect class="node" x="410" y="180" width="150" height="44"/>
+  <text class="t" x="426" y="207">卡级/调查</text>
+  <rect class="node" x="410" y="250" width="150" height="44"/>
+  <text class="t" x="426" y="277">卡级/执行</text>
+  <rect class="node" x="700" y="180" width="170" height="44"/>
+  <text class="ts" x="716" y="207">用户/只读</text>
+  <path class="edge" d="M560 272 C 630 272, 640 202, 700 202"/>
+  <text class="lbl" x="608" y="234">引用（包含）</text>
+
+  <line class="edge" x1="400" y1="330" x2="1020" y2="330" stroke-width="1"/>
+  <text class="tb" x="400" y="356">拓扑序列表</text>
+  <text class="ts" x="400" y="382">1　用户/只读</text>
+  <text class="ts" x="400" y="404">2　卡级/调查</text>
+  <text class="ts" x="400" y="426">3　卡级/执行</text>
+
+  <circle class="num" cx="368" cy="92" r="11"/><text class="nt" x="368" y="96">3</text>
+  <circle class="num" cx="368" cy="125" r="11"/><text class="nt" x="368" y="129">4</text>
+  <circle class="num" cx="368" cy="200" r="11"/><text class="nt" x="368" y="204">5</text>
+  <circle class="num" cx="368" cy="360" r="11"/><text class="nt" x="368" y="364">6</text>
+
+  <!-- ========== 右 ========== -->
+  <rect class="panel" x="1088" y="40" width="288" height="640"/>
+  <text class="tb" x="1104" y="64">工具（当前配置）</text>
+
+  <rect class="tab-on" x="1104" y="78" width="92" height="26"/>
+  <text class="lbl" x="1116" y="96" fill="#fff">白名单</text>
+  <rect class="tab" x="1200" y="78" width="92" height="26"/>
+  <text class="lbl" x="1212" y="96">黑名单</text>
+
+  <rect class="box-data" x="1104" y="130" width="18" height="18"/>
+  <path d="M1108 139 l4 4 l7 -9" stroke="#111" stroke-width="2" fill="none"/>
+  <text class="t" x="1132" y="144">read（直接包含）</text>
+
+  <rect class="box-data" x="1104" y="160" width="18" height="18"/>
+  <path d="M1108 164 l9 9 M1117 164 l-9 9" stroke="#111" stroke-width="2" fill="none"/>
+  <text class="t" x="1132" y="174">write（直接排除）</text>
+
+  <rect class="box-white" x="1104" y="190" width="18" height="18"/>
+  <path d="M1108 194 l9 9 M1117 194 l-9 9" stroke="#e05a5a" stroke-opacity="0.45" stroke-width="2" fill="none"/>
+  <text class="t" x="1132" y="204">pwsh（白名单默认排除）</text>
+
+  <rect class="box-white" x="1104" y="220" width="18" height="18"/>
+  <path d="M1107 229 l2 2 l5 -6" stroke="#e05a5a" stroke-opacity="0.45" stroke-width="1.6" fill="none"/>
+  <text class="t" x="1132" y="234">grep（被引用间接包含）</text>
+
+  <text class="lbl" x="1104" y="270">黑框 = 有数据；红框 = 白名单默认</text>
+  <text class="lbl" x="1104" y="290">实勾叉 = 直接；淡勾叉 = 间接</text>
+
+  <rect class="btn" x="1104" y="330" width="72" height="28" fill="#3d5afe" rx="6"/>
+  <text class="lbl" x="1118" y="349" fill="#fff">重置</text>
+  <rect x="1188" y="330" width="28" height="28" fill="#3d5afe" rx="3"/>
+  <text class="lbl" x="1104" y="384">未锁 = 常规按钮；锁住 = 正方形</text>
+
+  <circle class="num" cx="1072" cy="92" r="11"/><text class="nt" x="1072" y="96">7</text>
+  <circle class="num" cx="1072" cy="170" r="11"/><text class="nt" x="1072" y="174">8</text>
+  <circle class="num" cx="1072" cy="344" r="11"/><text class="nt" x="1072" y="348">9</text>
+
+  <!-- ========== 注释区 ========== -->
+  <rect class="panel" x="24" y="708" width="1352" height="264"/>
+  <text class="tb" x="40" y="734">注释</text>
+
+  <text class="note" x="40" y="762">1　组是固定三行高的卡：第一行组名与内部名，第二行次级组，第三行操作区。</text>
+  <text class="note" x="40" y="788">2　配置行右侧是「候选」开关；候选只影响它是否出现在可切换列表里。</text>
+  <text class="note" x="40" y="814">3　上排 tab 是「组」，单选：切换后整个面板换成该组的内容。</text>
+  <text class="note" x="40" y="840">4　下排 tab 是「次级组」，多选：只控制画布与列表里显示哪些，不改变激活。</text>
+  <text class="note" x="40" y="866">5　画布只画配置与配置之间的引用，不画工具；按当前组与次级组筛选后渲染。</text>
+  <text class="note" x="40" y="892">6　下方列表是拓扑序：被引用的配置排在前面，成环时这里报坏图。</text>
+  <text class="note" x="40" y="918">7　右栏顶部是白名单 / 黑名单，决定“没有数据”的工具默认是排除还是包含。</text>
+  <text class="note" x="40" y="944">8　复选框：黑框有数据；白名单无数据为红框，黑名单无数据为绿框。</text>
+  <text class="note" x="40" y="970">9　直接勾选是实勾/实叉；由引用间接带进来的是淡勾/淡叉。重置按钮随锁态变形。</text>
+</svg>

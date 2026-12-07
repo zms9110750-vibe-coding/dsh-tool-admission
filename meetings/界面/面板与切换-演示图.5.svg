@@ -1,0 +1,158 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="820" viewBox="0 0 1280 820" font-family="'Segoe UI','Microsoft YaHei',system-ui,sans-serif">
+  <style>
+    .bg{fill:#f4f5f7}
+    .panel{fill:#fff;stroke:#e3e6ec;stroke-width:1;rx:10}
+    .bar{fill:#f7f8fa;stroke:#e3e6ec;stroke-width:1;rx:6}
+    .cfg{fill:#fff;stroke:#e8ebf1;stroke-width:1;rx:8}
+    .t{font-size:13px;fill:#1b1f24}
+    .tb{font-size:13px;font-weight:600;fill:#1b1f24}
+    .ts{font-size:11px;fill:#6b7280}
+    .tm{font-size:11px;fill:#6b7280;font-family:ui-monospace,Consolas,monospace}
+    .card{fill:#fff;stroke:#dfe3ea;stroke-width:1.2;rx:10}
+    .card-ref{fill:#eef3ff;stroke:#3d5afe;stroke-width:1.6;rx:10}
+    .card-cur{fill:#fff;stroke:#1b1f24;stroke-width:2;rx:10}
+    .box-data{fill:#e9ebef;stroke:#111;stroke-width:1.6;rx:4}
+    .box-white{fill:#fdecec;stroke:#e05a5a;stroke-width:1.4;rx:4}
+    .switch-on{fill:#3d5afe;rx:9}
+    .switch-off{fill:#d7dbe3;rx:9}
+    .knob{fill:#fff}
+    .tab{fill:#f7f8fa;stroke:#e3e6ec;stroke-width:1;rx:6}
+    .tab-on{fill:#3d5afe;stroke:#3d5afe;stroke-width:1;rx:6}
+    .chip{fill:#f1f3f7;stroke:#e3e6ec;stroke-width:1;rx:12}
+    .chip-on{fill:#eef3ff;stroke:#c6d4ff;stroke-width:1.2;rx:12}
+    .btn{fill:#3d5afe;rx:6}
+    .tbtn{font-size:11px;fill:#fff;font-weight:600}
+    .ghost{fill:#fff;stroke:#dfe3ea;stroke-width:1;rx:5}
+    .dirty{fill:#1b1f24;rx:3}
+  </style>
+
+  <rect class="bg" width="1280" height="820"/>
+
+  <!-- 左 -->
+  <rect class="panel" x="24" y="24" width="276" height="772"/>
+  <rect class="tab" x="36" y="36" width="120" height="30"/>
+  <text class="t" x="56" y="56">用户配置</text>
+  <rect class="tab-on" x="160" y="36" width="120" height="30"/>
+  <text class="t" x="180" y="56" fill="#fff">外部配置</text>
+
+  <rect class="bar" x="36" y="78" width="252" height="34"/>
+  <text class="t" x="48" y="100">▾ 任务板</text>
+  <text class="tm" x="126" y="100">taskboard</text>
+  <rect class="switch-on" x="238" y="87" width="30" height="16"/>
+  <circle class="knob" cx="260" cy="95" r="6"/>
+
+  <rect class="cfg" x="36" y="118" width="252" height="60"/>
+  <text class="t" x="52" y="142">调查</text>
+  <text class="ts" x="52" y="164">候选</text>
+  <rect class="switch-on" x="92" y="153" width="28" height="14"/>
+  <circle class="knob" cx="113" cy="160" r="5"/>
+  <rect class="ghost" x="150" y="150" width="60" height="20"/>
+  <text class="ts" x="168" y="164">删除</text>
+  <rect class="ghost" x="218" y="150" width="60" height="20"/>
+  <text class="ts" x="236" y="164">改名</text>
+
+  <rect class="cfg" x="36" y="186" width="252" height="60"/>
+  <text class="t" x="52" y="210">执行</text>
+  <text class="ts" x="52" y="232">候选</text>
+  <rect class="switch-off" x="92" y="221" width="28" height="14"/>
+  <circle class="knob" cx="99" cy="228" r="5"/>
+  <rect class="ghost" x="150" y="218" width="60" height="20"/>
+  <text class="ts" x="168" y="232">删除</text>
+  <rect class="ghost" x="218" y="218" width="60" height="20"/>
+  <text class="ts" x="236" y="232">改名</text>
+
+  <rect class="bar" x="36" y="256" width="252" height="34"/>
+  <text class="t" x="48" y="278">▸ MCP</text>
+  <text class="tm" x="104" y="278">mcp</text>
+  <rect class="switch-on" x="238" y="265" width="30" height="16"/>
+  <circle class="knob" cx="260" cy="273" r="6"/>
+
+  <rect class="bar" x="36" y="300" width="252" height="34"/>
+  <text class="t" x="48" y="322">▸ 用户</text>
+  <text class="tm" x="104" y="322">user</text>
+  <rect class="switch-off" x="238" y="309" width="30" height="16"/>
+  <circle class="knob" cx="246" cy="317" r="6"/>
+
+  <!-- 中 -->
+  <rect class="panel" x="316" y="24" width="700" height="772"/>
+
+  <rect class="tab" x="332" y="38" width="88" height="30"/>
+  <text class="t" x="354" y="58">用户</text>
+  <rect class="tab" x="426" y="38" width="88" height="30"/>
+  <text class="t" x="448" y="58">MCP</text>
+  <rect class="tab-on" x="520" y="38" width="88" height="30"/>
+  <text class="t" x="542" y="58" fill="#fff">任务板</text>
+
+  <rect class="chip-on" x="332" y="78" width="88" height="24"/>
+  <text class="ts" x="344" y="94">☑ 卡级/</text>
+  <rect class="chip" x="426" y="78" width="88" height="24"/>
+  <text class="ts" x="438" y="94">☐ 全局/</text>
+
+  <rect class="card-cur" x="332" y="170" width="150" height="56"/>
+  <text class="tb" x="354" y="202">执行</text>
+
+  <rect class="card-ref" x="512" y="170" width="150" height="56"/>
+  <text class="t" x="534" y="202">调查</text>
+  <path d="M628 188 l6 6 l10 -12" stroke="#3d5afe" stroke-width="2" fill="none"/>
+  <rect class="dirty" x="640" y="218" width="12" height="12"/>
+
+  <rect class="card" x="512" y="250" width="150" height="56"/>
+  <text class="t" x="534" y="282">询问</text>
+
+  <rect class="card-ref" x="692" y="170" width="150" height="56"/>
+  <text class="t" x="714" y="202">复盘</text>
+  <path d="M808 188 l6 6 l10 -12" stroke="#3d5afe" stroke-width="2" fill="none"/>
+
+  <rect class="card" x="692" y="250" width="150" height="56"/>
+  <text class="t" x="714" y="282">整理</text>
+
+  <!-- 右 -->
+  <rect class="panel" x="1032" y="24" width="224" height="772"/>
+  <text class="tb" x="1048" y="52">工具</text>
+
+  <rect class="bar" x="1044" y="62" width="200" height="28"/>
+  <rect class="tab-on" x="1048" y="66" width="70" height="20"/>
+  <text class="ts" x="1056" y="80" fill="#fff">白名单</text>
+  <rect class="tab" x="1122" y="66" width="70" height="20"/>
+  <text class="ts" x="1132" y="80">黑名单</text>
+
+  <rect class="box-data" x="1048" y="104" width="16" height="16"/>
+  <path d="M1052 112 l3 3 l6 -8" stroke="#111" stroke-width="2" fill="none"/>
+  <text class="t" x="1072" y="118">read</text>
+
+  <rect class="box-data" x="1048" y="132" width="16" height="16"/>
+  <path d="M1052 136 l8 8 M1060 136 l-8 8" stroke="#111" stroke-width="2" fill="none"/>
+  <text class="t" x="1072" y="146">write</text>
+
+  <rect class="box-white" x="1048" y="160" width="16" height="16"/>
+  <path d="M1052 164 l8 8 M1060 164 l-8 8" stroke="#e05a5a" stroke-opacity="0.45" stroke-width="2" fill="none"/>
+  <text class="t" x="1072" y="174">pwsh</text>
+
+  <rect class="box-white" x="1048" y="188" width="16" height="16"/>
+  <path d="M1052 192 l8 8 M1060 192 l-8 8" stroke="#e05a5a" stroke-opacity="0.45" stroke-width="2" fill="none"/>
+  <text class="t" x="1072" y="202">edit</text>
+
+  <rect class="box-white" x="1048" y="216" width="16" height="16"/>
+  <path d="M1052 220 l8 8 M1060 220 l-8 8" stroke="#e05a5a" stroke-opacity="0.45" stroke-width="2" fill="none"/>
+  <text class="t" x="1072" y="230">glob</text>
+
+  <text class="ts" x="1048" y="270">拒绝话术</text>
+  <rect class="bar" x="1044" y="280" width="200" height="64"/>
+  <text class="ts" x="1056" y="302">工具「{tool}」被本配置关闭，</text>
+  <text class="ts" x="1056" y="320">请询问用户意图。</text>
+
+  <rect class="bar" x="1044" y="620" width="200" height="28"/>
+  <text class="ts" x="1056" y="639">搜索工具…</text>
+
+  <rect class="ghost" x="1044" y="660" width="96" height="26"/>
+  <text class="ts" x="1056" y="678">只读 ○</text>
+  <rect class="ghost" x="1148" y="660" width="96" height="26"/>
+  <text class="ts" x="1160" y="678">破坏 ○</text>
+  <rect class="ghost" x="1044" y="692" width="96" height="26"/>
+  <text class="ts" x="1056" y="710">幂等 ○</text>
+  <rect class="ghost" x="1148" y="692" width="96" height="26"/>
+  <text class="ts" x="1160" y="710">开放 ○</text>
+
+  <rect x="1044" y="744" width="72" height="28" rx="6" fill="#1b1f24"/>
+  <text class="ts" x="1062" y="763" fill="#fff">重置</text>
+</svg>

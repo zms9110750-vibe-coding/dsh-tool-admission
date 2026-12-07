@@ -1,0 +1,121 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1514 803" font-family="'Segoe UI','Microsoft YaHei',sans-serif">
+  <rect width="1514" height="803" fill="#ffffff"/>
+
+  <!-- ========== 左：组列表 ========== -->
+  <rect x="64" y="28" width="286" height="748" fill="none" stroke="#111" stroke-width="3"/>
+  <rect x="70" y="34" width="274" height="30" fill="none" stroke="#111" stroke-width="2"/>
+  <text x="80" y="55" font-size="15" fill="#111">组</text>
+
+  <!-- 组项 -->
+  <rect x="70" y="68" width="274" height="30" fill="none" stroke="#111" stroke-width="2"/>
+  <text x="80" y="89" font-size="13" fill="#111">▸ 用户 · user</text>
+  <rect x="70" y="102" width="274" height="30" fill="none" stroke="#111" stroke-width="2"/>
+  <text x="80" y="123" font-size="13" fill="#111">▸ 任务板 · taskboard</text>
+  <rect x="70" y="136" width="274" height="30" fill="none" stroke="#111" stroke-width="2"/>
+  <text x="80" y="157" font-size="13" fill="#111">▾ MCP · mcp</text>
+
+  <!-- 组内配置（折叠展开） -->
+  <rect x="82" y="170" width="262" height="26" fill="none" stroke="#111" stroke-width="1.5"/>
+  <text x="94" y="188" font-size="12" fill="#111">browser/默认　●</text>
+  <rect x="82" y="200" width="262" height="26" fill="none" stroke="#111" stroke-width="1.5"/>
+  <text x="94" y="218" font-size="12" fill="#111">browser/只读　○</text>
+  <rect x="82" y="230" width="262" height="26" fill="none" stroke="#111" stroke-width="1.5"/>
+  <text x="94" y="248" font-size="12" fill="#111">演示　○</text>
+
+  <rect x="82" y="270" width="262" height="470" fill="none" stroke="#111" stroke-width="1.5"/>
+  <text x="94" y="294" font-size="11" fill="#111">（组内配置列表 · 单选激活）</text>
+
+  <!-- 不工作开关 -->
+  <rect x="70" y="756" width="274" height="26" fill="none" stroke="#111" stroke-width="2"/>
+  <text x="80" y="774" font-size="12" fill="#111">MCP 组：在工作 ☑</text>
+
+  <!-- ========== 中：标签 + 画布 ========== -->
+  <rect x="410" y="28" width="720" height="748" fill="none" stroke="#111" stroke-width="3"/>
+
+  <!-- 一级标签 -->
+  <rect x="418" y="36" width="110" height="30" fill="none" stroke="#111" stroke-width="2"/>
+  <text x="440" y="57" font-size="13" fill="#111">候选</text>
+  <rect x="534" y="36" width="110" height="30" fill="none" stroke="#111" stroke-width="2"/>
+  <text x="556" y="57" font-size="13" fill="#111">生效</text>
+  <rect x="650" y="36" width="110" height="30" fill="none" stroke="#111" stroke-width="2"/>
+  <text x="672" y="57" font-size="13" fill="#111">编辑</text>
+
+  <!-- 二级标签（次级组） -->
+  <rect x="418" y="72" width="360" height="28" fill="none" stroke="#111" stroke-width="2"/>
+  <rect x="418" y="72" width="120" height="28" fill="none" stroke="#111" stroke-width="2"/>
+  <text x="444" y="91" font-size="12" fill="#111">browser/</text>
+  <rect x="538" y="72" width="120" height="28" fill="none" stroke="#111" stroke-width="2"/>
+  <text x="564" y="91" font-size="12" fill="#111">默认</text>
+  <rect x="658" y="72" width="120" height="28" fill="none" stroke="#111" stroke-width="2"/>
+  <text x="684" y="91" font-size="12" fill="#111">只读</text>
+
+  <!-- 画布：配置 → 工具 -->
+  <rect x="442" y="140" width="150" height="36" fill="none" stroke="#111" stroke-width="2"/>
+  <text x="456" y="163" font-size="13" fill="#111">browser/默认</text>
+  <rect x="660" y="112" width="140" height="34" fill="none" stroke="#111" stroke-width="2"/>
+  <text x="674" y="134" font-size="13" fill="#111">read</text>
+  <rect x="660" y="176" width="140" height="34" fill="none" stroke="#111" stroke-width="2"/>
+  <text x="674" y="198" font-size="13" fill="#111">write</text>
+
+  <path d="M592 154 C 626 154, 628 129, 660 129" fill="none" stroke="#111" stroke-width="2"/>
+  <text x="604" y="132" font-size="11" fill="#111">包含</text>
+  <path d="M592 166 C 626 166, 628 193, 660 193" fill="none" stroke="#111" stroke-width="2"/>
+  <text x="604" y="214" font-size="11" fill="#111">排除</text>
+
+  <rect x="442" y="300" width="150" height="36" fill="none" stroke="#111" stroke-width="2"/>
+  <text x="456" y="323" font-size="13" fill="#111">browser/只读</text>
+  <rect x="660" y="272" width="140" height="34" fill="none" stroke="#111" stroke-width="2"/>
+  <text x="674" y="294" font-size="13" fill="#111">pwsh</text>
+  <rect x="660" y="336" width="140" height="34" fill="none" stroke="#111" stroke-width="2"/>
+  <text x="674" y="358" font-size="13" fill="#111">edit</text>
+
+  <path d="M592 314 C 626 314, 628 289, 660 289" fill="none" stroke="#111" stroke-width="2"/>
+  <text x="604" y="292" font-size="11" fill="#111">包含</text>
+  <path d="M592 326 C 626 326, 628 353, 660 353" fill="none" stroke="#111" stroke-width="2"/>
+  <text x="604" y="374" font-size="11" fill="#111">包含</text>
+
+  <!-- 引用关系 -->
+  <rect x="442" y="440" width="150" height="34" fill="none" stroke="#111" stroke-width="2"/>
+  <text x="456" y="462" font-size="12" fill="#111">任务板/只读</text>
+  <path d="M592 457 C 660 457, 700 400, 760 400" fill="none" stroke="#111" stroke-width="2" stroke-dasharray="6 4"/>
+  <text x="640" y="440" font-size="11" fill="#111">引用（包含）</text>
+
+  <!-- 底部状态栏 -->
+  <rect x="418" y="700" width="704" height="64" fill="none" stroke="#111" stroke-width="2"/>
+  <text x="432" y="724" font-size="12" fill="#111">当前生效：任务板 → 标准　MCP → browser/默认</text>
+  <text x="432" y="746" font-size="12" fill="#111">write 被 browser/默认 排除 → 调用报错并给出该配置的话术</text>
+
+  <!-- ========== 右：工具清单 ========== -->
+  <rect x="1180" y="28" width="290" height="748" fill="none" stroke="#111" stroke-width="3"/>
+  <rect x="1186" y="34" width="278" height="30" fill="none" stroke="#111" stroke-width="2"/>
+  <text x="1196" y="55" font-size="15" fill="#111">工具</text>
+
+  <rect x="1196" y="80" width="16" height="16" fill="none" stroke="#111" stroke-width="2"/>
+  <path d="M1199 88 l4 4 l7 -8" fill="none" stroke="#111" stroke-width="2"/>
+  <text x="1222" y="94" font-size="13" fill="#111">read</text>
+
+  <rect x="1196" y="120" width="16" height="16" fill="none" stroke="#111" stroke-width="2"/>
+  <path d="M1199 123 l10 10 M1209 123 l-10 10" fill="none" stroke="#111" stroke-width="2"/>
+  <text x="1222" y="134" font-size="13" fill="#111">write</text>
+
+  <rect x="1196" y="160" width="16" height="16" fill="none" stroke="#111" stroke-width="2"/>
+  <text x="1222" y="174" font-size="13" fill="#111">pwsh</text>
+
+  <rect x="1196" y="200" width="16" height="16" fill="none" stroke="#111" stroke-width="2"/>
+  <text x="1222" y="214" font-size="13" fill="#111">edit</text>
+
+  <rect x="1196" y="240" width="16" height="16" fill="none" stroke="#111" stroke-width="2"/>
+  <text x="1222" y="254" font-size="13" fill="#111">glob</text>
+
+  <rect x="1196" y="280" width="16" height="16" fill="none" stroke="#111" stroke-width="2"/>
+  <text x="1222" y="294" font-size="13" fill="#111">grep</text>
+
+  <text x="1196" y="330" font-size="11" fill="#111">☑ 包含　☒ 排除　☐ 无关</text>
+  <text x="1196" y="352" font-size="11" fill="#111">无关按模式兜底</text>
+
+  <!-- 脏数据 / 重置 -->
+  <rect x="1196" y="690" width="120" height="30" fill="none" stroke="#111" stroke-width="2"/>
+  <text x="1214" y="710" font-size="12" fill="#111">重置</text>
+  <text x="1196" y="742" font-size="11" fill="#111">锁住时改为正方形</text>
+  <rect x="1330" y="690" width="30" height="30" fill="none" stroke="#111" stroke-width="2"/>
+</svg>

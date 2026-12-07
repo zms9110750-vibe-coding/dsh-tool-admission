@@ -1,0 +1,69 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="560" viewBox="0 0 1080 560" font-family="'Segoe UI','Microsoft YaHei',system-ui,sans-serif">
+  <style>
+    .bg{fill:#f7f8fa}
+    .panel{fill:#fff;stroke:#cfd5df;stroke-width:1.5;rx:10}
+    .row{fill:#fff;stroke:#e8ebf1;stroke-width:1;rx:6}
+    .row-bad{fill:#fff7f7;stroke:#e9b4b4;stroke-width:1.2;rx:6}
+    .t{font-size:13px;fill:#1b1f24}
+    .ts{font-size:11px;fill:#6b7280}
+    .bad{font-size:11px;fill:#c0392b}
+    .card{fill:#fff;stroke:#dfe3ea;stroke-width:1.2;rx:10}
+    .card-cur{fill:#fff;stroke:#1b1f24;stroke-width:2;rx:10}
+    .card-bad{fill:#fdecec;stroke:#e05a5a;stroke-width:1.8;rx:10}
+    .cap{font-size:12px;font-weight:600;fill:#3c4149}
+  </style>
+
+  <rect class="bg" width="1080" height="560"/>
+
+  <!-- 1 修复前 -->
+  <text class="cap" x="30" y="28">修复前 · 条目</text>
+  <rect class="panel" x="30" y="42" width="300" height="480"/>
+  <text class="t" x="46" y="76">配置</text>
+
+  <rect class="row-bad" x="46" y="92" width="268" height="52"/>
+  <text class="t" x="60" y="114">A</text>
+  <text class="bad" x="60" y="132">配置损坏，引用成环</text>
+
+  <rect class="row-bad" x="46" y="152" width="268" height="52"/>
+  <text class="t" x="60" y="174">B</text>
+  <text class="bad" x="60" y="192">配置损坏，引用成环</text>
+
+  <rect class="row" x="46" y="212" width="268" height="36"/>
+  <text class="t" x="60" y="235">C</text>
+
+  <!-- 2 打开 A -->
+  <text class="cap" x="380" y="28">打开 A · 面板</text>
+  <rect class="panel" x="380" y="42" width="300" height="480"/>
+
+  <rect class="card-cur" x="400" y="80" width="120" height="48"/>
+  <text class="t" x="422" y="109">A（当前）</text>
+
+  <rect class="card-bad" x="540" y="80" width="120" height="64"/>
+  <text class="t" x="556" y="104">B</text>
+  <text class="bad" x="556" y="122">配置损坏</text>
+  <text class="bad" x="556" y="137">点击移除</text>
+
+  <text class="ts" x="400" y="180">B 引用 A，平时不显示；</text>
+  <text class="ts" x="400" y="198">但 A 也引用 B，成环，</text>
+  <text class="ts" x="400" y="216">于是 B 以红卡出现。</text>
+  <text class="ts" x="400" y="250">点一下红卡：移除 A→B。</text>
+  <text class="ts" x="400" y="268">红卡消失，环解开。</text>
+
+  <!-- 3 修复后 -->
+  <text class="cap" x="730" y="28">修复后</text>
+  <rect class="panel" x="730" y="42" width="320" height="480"/>
+
+  <text class="t" x="746" y="76">配置</text>
+  <rect class="row" x="746" y="92" width="288" height="40"/>
+  <text class="t" x="760" y="117">A</text>
+  <rect class="row" x="746" y="138" width="288" height="40"/>
+  <text class="t" x="760" y="163">B</text>
+  <rect class="row" x="746" y="184" width="288" height="40"/>
+  <text class="t" x="760" y="209">C</text>
+
+  <rect class="card-cur" x="746" y="250" width="120" height="48"/>
+  <text class="t" x="768" y="279">A（当前）</text>
+  <text class="ts" x="746" y="330">B 不再显示（它引用 A，</text>
+  <text class="ts" x="746" y="348">按常规隐藏）；</text>
+  <text class="ts" x="746" y="366">条目也恢复为正常样式。</text>
+</svg>

@@ -1,0 +1,74 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 760" font-family="'Segoe UI','Microsoft YaHei',sans-serif">
+  <rect width="1200" height="760" fill="#f6f7f9"/>
+  <text x="24" y="26" font-size="12" fill="#8a8f98">Tool Admission · 面板整体布局</text>
+
+  <!-- 左：组列表 -->
+  <rect x="24" y="44" width="300" height="692" rx="10" fill="#ffffff" stroke="#e2e4e8"/>
+  <text x="44" y="78" font-size="15" font-weight="600" fill="#1f2328">组</text>
+  <text x="44" y="100" font-size="11" fill="#8a8f98">平铺，仅作分类</text>
+
+  <!-- 组 1 选中 -->
+  <rect x="36" y="116" width="276" height="56" rx="8" fill="#eef3ff" stroke="#c9d8ff"/>
+  <text x="52" y="140" font-size="13" font-weight="600" fill="#1f2328">任务板</text>
+  <text x="52" y="158" font-size="10" fill="#8a8f98">taskboard</text>
+  <rect x="248" y="128" width="44" height="22" rx="11" fill="#3b82f6"/>
+  <circle cx="281" cy="139" r="8" fill="#ffffff"/>
+  <text x="196" y="143" font-size="10" fill="#3b82f6">在工作</text>
+
+  <!-- 组 2 -->
+  <rect x="36" y="180" width="276" height="56" rx="8" fill="#ffffff" stroke="#eceef2"/>
+  <text x="52" y="204" font-size="13" fill="#1f2328">MCP</text>
+  <text x="52" y="222" font-size="10" fill="#8a8f98">mcp</text>
+  <rect x="248" y="192" width="44" height="22" rx="11" fill="#d7dbe2"/>
+  <circle cx="260" cy="203" r="8" fill="#ffffff"/>
+  <text x="196" y="207" font-size="10" fill="#8a8f98">不工作</text>
+
+  <!-- 组 3 -->
+  <rect x="36" y="244" width="276" height="56" rx="8" fill="#ffffff" stroke="#eceef2"/>
+  <text x="52" y="268" font-size="13" fill="#1f2328">用户</text>
+  <text x="52" y="286" font-size="10" fill="#8a8f98">user · 保留</text>
+  <rect x="248" y="256" width="44" height="22" rx="11" fill="#3b82f6"/>
+  <circle cx="281" cy="267" r="8" fill="#ffffff"/>
+
+  <text x="40" y="330" font-size="11" fill="#8a8f98">外部注册的组不可删除</text>
+
+  <!-- 右：组内配置 -->
+  <rect x="344" y="44" width="832" height="692" rx="10" fill="#ffffff" stroke="#e2e4e8"/>
+  <text x="368" y="78" font-size="15" font-weight="600" fill="#1f2328">任务板 · 配置</text>
+  <text x="368" y="100" font-size="11" fill="#8a8f98">每组最多激活一个</text>
+
+  <rect x="1020" y="60" width="132" height="30" rx="6" fill="#1f2328"/>
+  <text x="1036" y="80" font-size="11" fill="#ffffff">打开编辑会话</text>
+
+  <!-- 候选列表 -->
+  <rect x="368" y="120" width="784" height="52" rx="8" fill="#f7f9ff" stroke="#dbe6ff"/>
+  <circle cx="390" cy="146" r="7" fill="#3b82f6"/>
+  <circle cx="390" cy="146" r="3" fill="#ffffff"/>
+  <text x="408" y="142" font-size="13" fill="#1f2328">标准</text>
+  <text x="408" y="158" font-size="10" fill="#8a8f98">默认配置 · 候选</text>
+  <text x="1090" y="152" font-size="11" fill="#3b82f6">已激活</text>
+
+  <rect x="368" y="180" width="784" height="52" rx="8" fill="#ffffff" stroke="#eceef2"/>
+  <circle cx="390" cy="206" r="7" fill="#ffffff" stroke="#b9c0ca"/>
+  <text x="408" y="202" font-size="13" fill="#1f2328">只读</text>
+  <text x="408" y="218" font-size="10" fill="#8a8f98">锁定 · 不可编辑</text>
+  <rect x="1060" y="196" width="60" height="20" rx="10" fill="#f1f2f4"/>
+  <text x="1074" y="210" font-size="10" fill="#8a8f98">锁定</text>
+
+  <rect x="368" y="240" width="784" height="52" rx="8" fill="#ffffff" stroke="#eceef2"/>
+  <circle cx="390" cy="266" r="7" fill="#ffffff" stroke="#b9c0ca"/>
+  <text x="408" y="262" font-size="13" fill="#1f2328">演示</text>
+  <text x="408" y="278" font-size="10" fill="#8a8f98">非候选 · 需自建配置引用</text>
+
+  <!-- 次级组折叠 -->
+  <text x="368" y="330" font-size="12" font-weight="600" fill="#8a8f98">次级组</text>
+  <rect x="368" y="344" width="784" height="44" rx="8" fill="#fafbfc" stroke="#eceef2"/>
+  <text x="386" y="371" font-size="12" fill="#1f2328">browser/</text>
+  <text x="470" y="371" font-size="11" fill="#8a8f98">2 个配置 · 点击展开</text>
+
+  <!-- 底部状态 -->
+  <rect x="344" y="640" width="832" height="96" rx="10" fill="#fafbfc" stroke="#eceef2"/>
+  <text x="368" y="668" font-size="12" font-weight="600" fill="#1f2328">当前生效</text>
+  <text x="368" y="690" font-size="11" fill="#565b63">任务板 → 标准　　MCP → browser/默认　　（用户组：未激活）</text>
+  <text x="368" y="712" font-size="11" fill="#c0392b">示例：write 被「只读」排除 → 调用将报错并给出该配置的话术</text>
+</svg>

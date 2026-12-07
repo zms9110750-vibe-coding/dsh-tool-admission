@@ -1,0 +1,158 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="800" viewBox="0 0 1280 800" font-family="'Segoe UI','Microsoft YaHei',system-ui,sans-serif">
+  <style>
+    .bg { fill:#f4f5f7; }
+    .panel { fill:#ffffff; stroke:#e3e6ec; stroke-width:1; rx:10; }
+    .bar { fill:#f7f8fa; stroke:#e3e6ec; stroke-width:1; rx:6; }
+    .bar-sel { fill:#eef3ff; stroke:#c6d4ff; stroke-width:1.2; rx:6; }
+    .bar-sub { fill:#fbfcfe; stroke:#eceef3; stroke-width:1; rx:5; }
+    .tab { fill:#f7f8fa; stroke:#e3e6ec; stroke-width:1; rx:6; }
+    .tab-on { fill:#eef3ff; stroke:#c6d4ff; stroke-width:1.2; rx:6; }
+    .node { fill:#ffffff; stroke:#dfe3ea; stroke-width:1.2; rx:8; filter:drop-shadow(0 1px 1px rgba(16,24,40,.05)); }
+    .node-cfg { fill:#f4f7ff; stroke:#c6d4ff; stroke-width:1.2; rx:8; }
+    .t { font-size:13px; fill:#1b1f24; }
+    .tb { font-size:13px; font-weight:600; fill:#1b1f24; }
+    .ts { font-size:11px; fill:#6b7280; }
+    .tm { font-size:11px; fill:#6b7280; font-family:ui-monospace,Consolas,monospace; }
+    .lbl { font-size:11px; fill:#8a90a0; }
+    .edge { stroke:#9aa3b2; stroke-width:1.6; fill:none; }
+    .edge-ref { stroke:#9aa3b2; stroke-width:1.6; stroke-dasharray:6 4; fill:none; }
+    .chk { fill:#ffffff; stroke:#b9c0ca; stroke-width:1.4; rx:4; }
+    .chk-on { fill:#e7f6ee; stroke:#2f9e63; stroke-width:1.4; rx:4; }
+    .chk-off { fill:#fdecec; stroke:#e05a5a; stroke-width:1.4; rx:4; }
+    .btn { fill:#3d5afe; rx:6; }
+    .tbtn { font-size:12px; fill:#ffffff; font-weight:600; }
+  </style>
+
+  <rect class="bg" width="1280" height="800"/>
+
+  <!-- ============ 左：条目树 ============ -->
+  <rect class="panel" x="32" y="32" width="286" height="736"/>
+
+  <rect class="bar" x="44" y="44" width="262" height="30"/>
+  <text class="t" x="56" y="64">▸ 用户</text>
+  <text class="tm" x="232" y="64">user</text>
+
+  <rect class="bar" x="44" y="80" width="262" height="30"/>
+  <text class="t" x="56" y="100">▸ 任务板</text>
+  <text class="tm" x="216" y="100">taskboard</text>
+
+  <rect class="bar-sel" x="44" y="116" width="262" height="30"/>
+  <text class="t" x="56" y="136">▾ MCP</text>
+  <text class="tm" x="232" y="136">mcp</text>
+
+  <rect class="bar-sub" x="56" y="152" width="238" height="26"/>
+  <text class="t" x="68" y="170">▾ browser/</text>
+
+  <rect class="bar-sub" x="68" y="184" width="214" height="26"/>
+  <circle cx="82" cy="197" r="5" fill="#3d5afe"/>
+  <text class="t" x="94" y="202">默认</text>
+
+  <rect class="bar-sub" x="68" y="214" width="214" height="26"/>
+  <circle cx="82" cy="227" r="5" fill="#ffffff" stroke="#b9c0ca"/>
+  <text class="t" x="94" y="232">只读</text>
+
+  <rect class="bar-sub" x="56" y="248" width="238" height="26"/>
+  <circle cx="70" cy="261" r="5" fill="#ffffff" stroke="#b9c0ca"/>
+  <text class="t" x="82" y="266">演示</text>
+
+  <rect class="bar-sub" x="44" y="286" width="262" height="410"/>
+  <text class="label" x="58" y="310" fill="#8a90a0" font-size="11">组内配置列表 · 单选激活</text>
+
+  <rect class="bar" x="44" y="710" width="262" height="30"/>
+  <text class="t" x="56" y="730">MCP：在工作</text>
+  <rect x="252" y="717" width="38" height="16" rx="8" fill="#3d5afe"/>
+  <circle cx="281" cy="725" r="6" fill="#ffffff"/>
+
+  <!-- ============ 中：标签 + 画布 ============ -->
+  <rect class="panel" x="342" y="32" width="726" height="736"/>
+
+  <rect class="tab-on" x="356" y="44" width="96" height="34"/>
+  <text class="t" x="380" y="66">候选</text>
+  <rect class="tab" x="458" y="44" width="96" height="34"/>
+  <text class="t" x="482" y="66">生效</text>
+  <rect class="tab" x="560" y="44" width="96" height="34"/>
+  <text class="t" x="584" y="66">编辑</text>
+  <rect class="tab" x="662" y="44" width="60" height="34"/>
+  <rect class="tab" x="728" y="44" width="60" height="34"/>
+  <rect class="tab" x="794" y="44" width="60" height="34"/>
+
+  <rect class="bar-sub" x="356" y="84" width="500" height="26"/>
+  <rect class="bar-sel" x="360" y="87" width="110" height="20"/>
+  <text class="ts" x="376" y="102">browser/</text>
+  <text class="ts" x="600" y="102">默认</text>
+  <text class="ts" x="720" y="102">只读</text>
+
+  <!-- 画布：配置 → 工具 -->
+  <rect class="node-cfg" x="380" y="170" width="150" height="44"/>
+  <text class="tb" x="396" y="198">browser/默认</text>
+
+  <rect class="node" x="590" y="140" width="130" height="40"/>
+  <text class="t" x="612" y="166">read</text>
+  <rect class="node" x="590" y="204" width="130" height="40"/>
+  <text class="t" x="612" y="230">write</text>
+
+  <path class="edge" d="M530 186 C 560 186, 560 160, 590 160"/>
+  <text class="lbl" x="536" y="158">包含</text>
+  <path class="edge" d="M530 200 C 560 200, 560 224, 590 224"/>
+  <text class="lbl" x="536" y="248">排除</text>
+
+  <rect class="node-cfg" x="380" y="340" width="150" height="44"/>
+  <text class="tb" x="396" y="368">browser/只读</text>
+
+  <rect class="node" x="590" y="310" width="130" height="40"/>
+  <text class="t" x="612" y="336">pwsh</text>
+  <rect class="node" x="590" y="374" width="130" height="40"/>
+  <text class="t" x="612" y="400">edit</text>
+
+  <path class="edge" d="M530 356 C 560 356, 560 330, 590 330"/>
+  <text class="lbl" x="536" y="328">包含</text>
+  <path class="edge" d="M530 370 C 560 370, 560 394, 590 394"/>
+  <text class="lbl" x="536" y="418">包含</text>
+
+  <rect class="node" x="780" y="170" width="150" height="44"/>
+  <text class="ts" x="796" y="197">任务板/只读</text>
+  <path class="edge-ref" d="M530 192 C 640 192, 700 192, 780 192"/>
+  <text class="lbl" x="640" y="184">引用（包含）</text>
+
+  <rect class="bar-sub" x="356" y="620" width="700" height="120"/>
+  <text class="tb" x="372" y="648">当前生效</text>
+  <text class="ts" x="372" y="672">MCP → browser/默认　　任务板 → 未激活</text>
+  <text class="ts" x="372" y="696" fill="#c0392b">write 被 browser/默认 排除：调用将报错并给出该配置的话术</text>
+  <text class="ts" x="372" y="720">工具表不动：看得见、调不动</text>
+
+  <!-- ============ 右：勾选清单 ============ -->
+  <rect class="panel" x="1082" y="32" width="166" height="736"/>
+
+  <text class="tb" x="1096" y="60">工具</text>
+  <line class="edge" x1="1096" y1="70" x2="1234" y2="70" stroke-width="1"/>
+
+  <rect class="chk-on" x="1096" y="86" width="18" height="18"/>
+  <path d="M1100 95 l5 5 l8 -10" stroke="#2f9e63" stroke-width="2" fill="none"/>
+  <text class="t" x="1124" y="100">read</text>
+
+  <rect class="chk-off" x="1096" y="118" width="18" height="18"/>
+  <path d="M1100 122 l10 10 M1110 122 l-10 10" stroke="#e05a5a" stroke-width="2" fill="none"/>
+  <text class="t" x="1124" y="132">write</text>
+
+  <rect class="chk" x="1096" y="150" width="18" height="18"/>
+  <text class="t" x="1124" y="164">pwsh</text>
+
+  <rect class="chk" x="1096" y="182" width="18" height="18"/>
+  <text class="t" x="1124" y="196">edit</text>
+
+  <rect class="chk" x="1096" y="214" width="18" height="18"/>
+  <text class="t" x="1124" y="228">glob</text>
+
+  <rect class="chk" x="1096" y="246" width="18" height="18"/>
+  <text class="t" x="1124" y="260">grep</text>
+
+  <text class="lbl" x="1096" y="300">☑ 包含　☒ 排除</text>
+  <text class="lbl" x="1096" y="320">☐ 无关（按模式兜底）</text>
+
+  <rect class="bar-sub" x="1096" y="560" width="138" height="80"/>
+  <text class="lbl" x="1108" y="584">有脏数据时</text>
+  <rect class="btn" x="1108" y="594" width="66" height="28"/>
+  <text class="tbtn" x="1124" y="613">重置</text>
+  <rect class="btn" x="1184" y="594" width="28" height="28"/>
+  <text class="lbl" x="1108" y="636">锁住 → 正方形</text>
+</svg>

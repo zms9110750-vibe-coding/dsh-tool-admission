@@ -1,0 +1,10 @@
+# 以点开头的目录一律不入库（IDE 配置、本地缓存、工具状态）
+.*/
+
+# 例外：GitHub 的 CI 配置必须入库，否则 meetings 的状态检查跑不起来
+!.github/
+!.github/**
+
+# 依赖与编译产物
+node_modules/
+packages/*/lib/
