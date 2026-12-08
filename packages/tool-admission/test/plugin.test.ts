@@ -1,0 +1,496 @@
+/**
+ * 主入口装配的测试：假 ctx 只记录"注册了什么、什么时候注册的"，不模拟 cordis 内部。
+ *
+ * 覆盖四件事：
+ * 1. 装配等 `storageDomain`（`ctx.inject`），服务没到之前什么都不注册；
+ * 2. 装配顺序与卸载逆序（先摘闸、再撤服务、最后关库）；
+ * 3. Checker 的 Connect：pre-execute 与 guard 共用同一份判定；
+ * 4. 降级：存储打不开照挂拦截并只 warn 一次；`ready` 失败换内存重开。
+ */
+
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import type { AssemblyHost } from '../src/host/plugin.js'
+import {
+  DEFAULT_FALLBACK_MESSAGE,
+  SERVICE,
+  apply,
+  assemble,
+  checkerOf,
+  Config,
+  listToolsOf,
+  mcpServerOf,
+} from '../src/host/plugin.js'
+import type { ToolAdmissionService } from '../src/host/plugin.js'
+import { MemoryPersistence, createRepository } from '../src/host/storage/repository.js'
+import type { ToolAdmissionRepository } from '../src/host/storage.js'
+import type { PreExecuteHandler, PreToolDecision, ToolGuardHandler } from '../src/host/intercept.js'
+import type { Registry } from '../src/host/registry.js'
+import { markEditingAgent, unmarkEditingAgent } from '../src/host/edit/marks.js'
+
+// ── 假 ctx ───────────────────────────────────────────────────────────────
+
+interface Registration {
+  readonly label: string
+  run(): void | Promise<void>
+}
+
+interface Recorded {
+  hook: PreExecuteHandler | undefined
+  guard: ToolGuardHandler | undefined
+  service: ToolAdmissionService | undefined
+  tools: string[]
+}
+
+interface FakeHost {
+  readonly host: unknown
+  readonly record: Recorded
+  readonly warnings: string[]
+  /** 卸载时按逆序实际跑到的东西。 */
+  readonly disposed: string[]
+  /** http 半端注册的路由（`connection.fetch.register`）。 */
+  readonly routes: Array<{ path: string; methods: readonly string[] }>
+  /** `ctx.inject` 收到的依赖列表。 */
+  deps(): string[][]
+  /** 让注入的依赖"到货"，并等装配跑完。 */
+  activate(): Promise<void>
+  /** 按 cordis 的逆序跑全部清理器。 */
+  unload(): Promise<void>
+}
+
+interface FakeOptions {
+  /** `tools.definitions()` 的返回；缺省空目录。 */
+  readonly tools?: readonly { name: string; description?: string }[]
+  /** 让 `tools.definitions()` 抛错，验证钩子的 fail-soft。 */
+  readonly toolsThrow?: boolean
+}
+
+/**
+ * 假 ctx：`effect` / `provide` / `on` / `tools.guard` / `tools.register` 都立刻执行并记账，
+ * `inject` 只记下回调——测试自己决定什么时候"依赖到货"。
+ *
+ * `connection` 与 `tools.definitions` 是给 http 半端与 `listTools` 钩子用的：
+ * 装配会真的调用 `installToolAdmissionHttp`，所以这两块必须存在。
+ */
+function fakeHost(options: FakeOptions = {}): FakeHost {
+  const registrations: Registration[] = []
+  const disposed: string[] = []
+  const warnings: string[] = []
+  const injected: Array<{ deps: string[]; run: () => void }> = []
+  const pending: Array<Promise<unknown>> = []
+  const routes: FakeHost['routes'] = []
+  const record: Recorded = { hook: undefined, guard: undefined, service: undefined, tools: [] }
+
+  const host = {
+    // 只用来证明装配读到的是注入的 scope；具体 open 由 openToolAdmissionDomain 兜。
+    storageDomain: {
+      open: async () => {
+        throw new Error('测试里的 storageDomain 不该被直接打开')
+      },
+    },
+    effect(body: () => () => void | Promise<void>, label = 'effect') {
+      const cleanup = body()
+      registrations.push({ label, run: typeof cleanup === 'function' ? cleanup : () => {} })
+      return () => {}
+    },
+    provide(name: string, value: unknown) {
+      assert.equal(name, SERVICE, '服务名必须与协同接口一致')
+      record.service = value as ToolAdmissionService
+      registrations.push({ label: `service:${name}`, run: () => {} })
+      return () => {}
+    },
+    inject(deps: readonly string[], callback: (scope: unknown) => unknown) {
+      injected.push({
+        deps: [...deps],
+        run: () => {
+          pending.push(Promise.resolve(callback(host)).catch(() => {}))
+        },
+      })
+      return undefined
+    },
+    logger(name: string) {
+      assert.equal(name, 'tool-admission')
+      return {
+        warn(message: string) {
+          warnings.push(message)
+        },
+      }
+    },
+    on(event: string, handler: PreExecuteHandler) {
+      if (event === 'tools/pre-execute') record.hook = handler
+      registrations.push({ label: `on:${event}`, run: () => {} })
+      return () => {}
+    },
+    connection: {
+      fetch: {
+        register(route: { path: string; methods: readonly string[] }) {
+          routes.push(route)
+          return async () => {}
+        },
+      },
+    },
+    tools: {
+      guard(handler: ToolGuardHandler) {
+        record.guard = handler
+        registrations.push({ label: 'guard', run: () => {} })
+        return () => {}
+      },
+      register(definition: { name: string }) {
+        record.tools.push(definition.name)
+        registrations.push({ label: `tool:${definition.name}`, run: () => {} })
+        return () => {}
+      },
+      definitions() {
+        if (options.toolsThrow === true) throw new Error('工具表不可用')
+        return options.tools ?? []
+      },
+    },
+    emit() {},
+  }
+
+  return {
+    host,
+    record,
+    warnings,
+    disposed,
+    routes,
+    deps: () => injected.map((item) => item.deps),
+    async activate() {
+      for (const item of injected) item.run()
+      await Promise.all(pending)
+    },
+    async unload() {
+      for (const registration of [...registrations].reverse()) {
+        disposed.push(registration.label)
+        await registration.run()
+      }
+    },
+  }
+}
+
+/** 假 ctx 只实现装配用到的那一小块，交给 cordis 的类型需要强转。 */
+function asHost(host: unknown): AssemblyHost {
+  return host as AssemblyHost
+}
+
+/** 返回 `next` 的调用次数；deny 时不该被调用。 */
+function nextSpy(): { next: () => Promise<PreToolDecision>; calls: () => number } {
+  let calls = 0
+  return {
+    next: async () => {
+      calls += 1
+      return { kind: 'allow' }
+    },
+    calls: () => calls,
+  }
+}
+
+/** 只让 `putGroup` 失败的 repository：`ready` 打用户组那一刻会炸，其它读照常。 */
+function writeBrokenRepository(events: string[]): ToolAdmissionRepository {
+  const memory = createRepository(new MemoryPersistence(), { degraded: false })
+  return new Proxy(memory, {
+    get(target, property, receiver) {
+      if (property === 'putGroup') {
+        return async () => {
+          throw new Error('写入失败')
+        }
+      }
+      if (property === 'close') {
+        return async () => {
+          events.push('broken-close')
+        }
+      }
+      const value = Reflect.get(target, property, receiver)
+      return typeof value === 'function' ? value.bind(target) : value
+    },
+  })
+}
+
+// ── 1. 等 storageDomain ──────────────────────────────────────────────────
+
+test('apply 先等 storageDomain：服务没到之前不注册拦截、不开服务', async () => {
+  const fake = fakeHost()
+  apply(asHost(fake.host), { fallbackMessage: DEFAULT_FALLBACK_MESSAGE })
+
+  assert.deepEqual(fake.deps(), [['storageDomain']], '只等 storageDomain，且不写进模块级 inject')
+  assert.equal(fake.record.hook, undefined, '依赖没到不该挂主闸')
+  assert.equal(fake.record.guard, undefined, '依赖没到不该挂兜底闸')
+  assert.equal(fake.record.service, undefined, '依赖没到不该开服务')
+  assert.deepEqual(fake.record.tools, [], '依赖没到不该注册工具')
+
+  await fake.activate()
+
+  assert.ok(fake.record.hook, '依赖到货后才挂主闸')
+  assert.ok(fake.record.guard, '依赖到货后才挂兜底闸')
+  assert.ok(fake.record.service, '依赖到货后才开服务')
+  assert.deepEqual(fake.record.tools, ['config_view', 'config_edit'], '两个配置工具由主入口全局注册')
+})
+
+// ── 2. 装配顺序 + 卸载逆序 ───────────────────────────────────────────────
+
+test('装配顺序与卸载逆序：先摘闸、再撤服务、最后关库', async () => {
+  const fake = fakeHost()
+  const events: string[] = []
+  const repository = createRepository(new MemoryPersistence(), { degraded: false })
+  repository.close = async () => {
+    events.push('close')
+  }
+
+  await assemble(asHost(fake.host), { fallbackMessage: '兜底' }, {
+    openRepository: async () => repository,
+  })
+
+  const service = fake.record.service
+  assert.ok(service, '装配完成后服务必须已经提供')
+  assert.deepEqual(service.degraded, { active: false })
+  for (const method of [
+    'listGroups',
+    'candidates',
+    'listConfigs',
+    'activeConfigs',
+    'dirtyState',
+    'resolveScope',
+    'evaluate',
+    'registerGroup',
+    'registerProvider',
+    'setActive',
+    'setWorking',
+    'resetConfig',
+    'setEdge',
+    'setRef',
+    'setMode',
+    'setPrompt',
+  ] as const) {
+    assert.equal(typeof service[method], 'function', `服务面缺 ${method}`)
+  }
+
+  await fake.unload()
+
+  // 逆序：摘闸（guard + pre-execute）→ 配置工具 → HTTP 路由 → 事件订阅 → 服务 → 关库。
+  assert.deepEqual(fake.disposed, [
+    'guard',
+    'on:tools/pre-execute',
+    'tool-admission: edit tools',
+    'tool:config_edit',
+    'tool:config_view',
+    'tool-admission: http route',
+    'on:tool-admission/changed',
+    'service:toolAdmission',
+    'tool-admission: close repository',
+  ])
+  assert.deepEqual(events, ['close'], '库是在所有东西之后才关的')
+})
+
+// ── 3. Checker 的 Connect ────────────────────────────────────────────────
+
+test('pre-execute 与 guard 共用同一份判定，sessionId 缺失时按组默认判', async () => {
+  const fake = fakeHost()
+  await assemble(asHost(fake.host), { fallbackMessage: DEFAULT_FALLBACK_MESSAGE }, {
+    openRepository: async () => createRepository(new MemoryPersistence(), { degraded: false }),
+  })
+
+  const service = fake.record.service!
+  // 注册方建组 + 配置：黑名单模式下显式排除 bash，其余工具仍然放行。
+  const handle = await service.registerGroup({ id: 'demo' })
+  await handle.addConfig({ name: 'no-bash', mode: 'blacklist', edges: { bash: 'exclude' } })
+  await service.setActive({ group: 'demo', config: 'no-bash' })
+
+  // 主闸：没有会话（编程式调用）也要判，用组默认激活。
+  const spy = nextSpy()
+  const denied = await fake.record.hook!({ name: 'bash' }, spy.next)
+  if (denied === undefined || denied.kind !== 'deny') assert.fail(`应当 deny，实际：${String(denied?.kind)}`)
+  assert.match(denied.reason, /配置「demo\/no-bash」/)
+  assert.match(denied.reason, /本会话不能使用 bash/)
+  assert.ok(!denied.reason.includes('{tool}'), '兜底话术的占位要替换掉')
+  assert.equal(spy.calls(), 0, '拒绝时不得继续后续链')
+
+  // 同一份判定的兜底面：guard 同步返回拼接后的话术。
+  const guardReason = fake.record.guard!({ name: 'bash' })
+  assert.equal(typeof guardReason, 'string')
+  assert.match(guardReason as string, /本会话不能使用 bash/)
+
+  // 不在排除名单里的工具：不表态，把决定权交回去。
+  const allowed = await fake.record.hook!({ name: 'write' }, spy.next)
+  assert.deepEqual(allowed, { kind: 'allow' })
+  assert.equal(spy.calls(), 1)
+  assert.equal(fake.record.guard!({ name: 'write' }), undefined)
+})
+
+test('checkerOf 的两个接口给出同一份结果', async () => {
+  const fake = fakeHost()
+  const calls: Array<{ session: string | undefined; tool: string }> = []
+  const registry = {
+    evaluate: (session: string | undefined, tool: string) => {
+      calls.push({ session, tool })
+      return tool === 'bash' ? [{ config: 'demo/no-bash' }] : []
+    },
+  } as unknown as Registry
+
+  const checker = checkerOf(registry)
+  assert.deepEqual(checker.checkSync?.({ tool: 'bash', sessionId: 's1' }), [{ config: 'demo/no-bash' }])
+  assert.deepEqual(await checker.check({ tool: 'bash' }), [{ config: 'demo/no-bash' }])
+  assert.deepEqual(calls, [
+    { session: 's1', tool: 'bash' },
+    { session: undefined, tool: 'bash' },
+  ])
+})
+
+// ── 4. 降级 ──────────────────────────────────────────────────────────────
+
+test('存储域打不开：照挂拦截，服务透出降级，且只 warn 一次', async () => {
+  const fake = fakeHost() // storageDomain.open 抛错 → openToolAdmissionDomain 退回内存
+  apply(asHost(fake.host), { fallbackMessage: DEFAULT_FALLBACK_MESSAGE })
+  await fake.activate()
+
+  assert.ok(fake.record.hook, '降级不影响拦截')
+  assert.ok(fake.record.guard, '降级不影响兜底闸')
+  assert.equal(fake.record.service?.degraded.active, true)
+  assert.equal(fake.record.service?.degraded.code, 'storage-open-failed')
+  assert.match(fake.record.service?.degraded.detail ?? '', /存储域|退回内存|storage/)
+  assert.equal(fake.warnings.length, 1, '降级只报一次')
+  assert.match(fake.warnings[0]!, /will not be saved/)
+  assert.match(fake.warnings[0]!, /storage-open-failed/)
+})
+
+test('ready 失败：丢掉坏 repository、换内存重开，仍挂拦截并标降级', async () => {
+  const fake = fakeHost()
+  const events: string[] = []
+  const broken = writeBrokenRepository(events)
+
+  await assemble(asHost(fake.host), { fallbackMessage: DEFAULT_FALLBACK_MESSAGE }, {
+    openRepository: async () => broken,
+  })
+
+  assert.deepEqual(events, ['broken-close'], '坏掉的那份要收回去，别一直占着域')
+  assert.ok(fake.record.hook, '换内存后仍然挂主闸')
+  assert.ok(fake.record.guard, '换内存后仍然挂兜底闸')
+  assert.equal(fake.record.service?.degraded.active, true)
+  assert.equal(fake.record.service?.degraded.code, 'repository-init-failed')
+  assert.match(fake.record.service?.degraded.detail ?? '', /写入失败/)
+  assert.ok(fake.warnings.length >= 2, 'ready 失败要报，降级再报一次')
+})
+
+test('降级后判定照常工作：内存里的配置也能拦', async () => {
+  const fake = fakeHost()
+  apply(asHost(fake.host), { fallbackMessage: DEFAULT_FALLBACK_MESSAGE })
+  await fake.activate()
+
+  const service = fake.record.service!
+  assert.equal(service.degraded.active, true)
+  const handle = await service.registerGroup({ id: 'demo' })
+  await handle.addConfig({ name: 'no-bash', edges: { bash: 'exclude' } })
+  await service.setActive({ group: 'demo', config: 'no-bash' })
+
+  const denied = await fake.record.hook!({ name: 'bash' }, async () => ({ kind: 'allow' }))
+  assert.equal(denied?.kind, 'deny')
+})
+
+// ── 4. 编辑会话豁免 ──────────────────────────────────────────────────────
+
+test('编辑会话里豁免 config_view / config_edit，普通会话与无会话照常判', () => {
+  const registry = {
+    evaluate: (_session: string | undefined, tool: string) =>
+      tool === 'bash' ? [{ config: 'demo/no-bash' }] : [{ config: 'demo/nothing' }],
+  } as unknown as Registry
+  const checker = checkerOf(registry, { isEditingSession: (id) => id === 'edit-session' })
+
+  assert.deepEqual(checker.checkSync?.({ tool: 'config_view', sessionId: 'edit-session' }), [])
+  assert.deepEqual(checker.checkSync?.({ tool: 'config_edit', sessionId: 'edit-session' }), [])
+  // 非编辑会话、拿不到会话：不豁免。
+  assert.deepEqual(checker.checkSync?.({ tool: 'config_edit', sessionId: 'normal' }), [{ config: 'demo/nothing' }])
+  assert.deepEqual(checker.checkSync?.({ tool: 'config_edit' }), [{ config: 'demo/nothing' }])
+  // 豁免只针对这两个名字：别的工具在编辑会话里照判。
+  assert.deepEqual(checker.checkSync?.({ tool: 'bash', sessionId: 'edit-session' }), [{ config: 'demo/no-bash' }])
+})
+
+test('豁免读的是 edit 的会话标记：没标记的会话仍然被拦', async () => {
+  const fake = fakeHost()
+  await assemble(asHost(fake.host), { fallbackMessage: DEFAULT_FALLBACK_MESSAGE }, {
+    openRepository: async () => createRepository(new MemoryPersistence(), { degraded: false }),
+  })
+
+  // 白名单 + 一条边都没有 → 所有工具都被拦，最适合观察豁免。
+  const service = fake.record.service!
+  const handle = await service.registerGroup({ id: 'demo' })
+  await handle.addConfig({ name: 'nothing' })
+  await service.setActive({ group: 'demo', config: 'nothing' })
+
+  const normal = { name: 'config_edit', agent: { session: { id: 'normal' } } }
+  assert.equal((await fake.record.hook!(normal, async () => ({ kind: 'allow' })))?.kind, 'deny')
+  assert.equal(fake.record.guard!(normal) === undefined, false, '非编辑会话的兜底闸也要拦')
+
+  // 标记按 agent 身份计数：先拿一个稳定的 agent 对象，mark/unmark 都给它。
+  const agent = { session: { id: 'edit-1' } }
+  markEditingAgent(agent)
+  try {
+    const editing = { name: 'config_edit', agent }
+    assert.deepEqual(await fake.record.hook!(editing, async () => ({ kind: 'allow' })), { kind: 'allow' })
+    assert.equal(fake.record.guard!({ name: 'config_view', agent }), undefined)
+  } finally {
+    unmarkEditingAgent(agent)
+  }
+})
+
+// ── 5. HTTP 路由与工具目录 ───────────────────────────────────────────────
+
+test('装配装一次 HTTP 路由，并把 degraded 与 listTools 交给 http 半端', async () => {
+  const fake = fakeHost({ tools: [{ name: 'bash', description: '跑命令' }] })
+  await assemble(asHost(fake.host), { fallbackMessage: DEFAULT_FALLBACK_MESSAGE }, {
+    openRepository: async () =>
+      createRepository(new MemoryPersistence(), { degraded: true, degradedReason: '磁盘满' }),
+  })
+
+  // http 半端自己等 connection；装配只负责把回调挂上去。
+  assert.ok(
+    fake.deps().some((deps) => deps.includes('connection')),
+    'http 半端应当已经注册了 connection 的注入回调',
+  )
+
+  await fake.activate()
+
+  assert.equal(fake.routes.length, 1, 'exact 路由只能注册一次')
+  assert.equal(fake.routes[0]?.path, '/api/tool-admission')
+  assert.deepEqual(fake.routes[0]?.methods, ['POST'])
+})
+
+test('listTools 钩子：全局视图 → ToolInfo[]，MCP 前缀解析失败就当没来源，抛错折成 []', () => {
+  const fake = fakeHost({
+    tools: [
+      { name: 'bash', description: '跑命令' },
+      { name: 'mcp__github-bot__create_issue', description: '开 issue' },
+      { name: 'mcp__microsoft_learn__search' },
+      // 前缀不合 / 中间段为空：都当没有来源，不报错。
+      { name: 'mcp__bad' },
+      { name: 'mcp____x' },
+    ],
+  })
+
+  assert.deepEqual(listToolsOf(asHost(fake.host))(), [
+    { name: 'bash', description: '跑命令' },
+    { name: 'mcp__github-bot__create_issue', description: '开 issue', mcpServer: 'github-bot' },
+    { name: 'mcp__microsoft_learn__search', mcpServer: 'microsoft_learn' },
+    { name: 'mcp__bad' },
+    { name: 'mcp____x' },
+  ])
+
+  // 工具表不可用：钩子不抛，返回空数组，由 http 侧把 toolsUnavailable 置真。
+  const broken = fakeHost({ toolsThrow: true })
+  assert.deepEqual(listToolsOf(asHost(broken.host))(), [])
+})
+
+test('mcpServerOf 只认 mcp__<server>__<tool> 的前缀', () => {
+  assert.equal(mcpServerOf('mcp__github-bot__create_issue'), 'github-bot')
+  assert.equal(mcpServerOf('mcp__a__b'), 'a')
+  assert.equal(mcpServerOf('mcp__a__b__c'), 'a', '只取第一段：后面还有 __ 也不管')
+  assert.equal(mcpServerOf('bash'), undefined)
+  assert.equal(mcpServerOf('mcp__'), undefined)
+  assert.equal(mcpServerOf('mcp____x'), undefined)
+  assert.equal(mcpServerOf('xmcp__a__b'), undefined)
+})
+
+// ── 6. Config ────────────────────────────────────────────────────────────
+
+test('Config 兜底话术默认取引擎口径，显式给则覆盖', () => {
+  assert.deepEqual(Config.parse({}), { fallbackMessage: DEFAULT_FALLBACK_MESSAGE })
+  assert.deepEqual(Config.parse({ fallbackMessage: '自定义' }), { fallbackMessage: '自定义' })
+})

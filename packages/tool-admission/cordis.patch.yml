@@ -1,0 +1,84 @@
+# dsh-tool-admission 的 bundle patch。
+#
+# 四件事，按读者顺序排列（Loader 的行序不承载加载语义，激活由服务可用性驱动，
+# 见 @deepseek-ai/dsh-base/cordis.patch.yml 开头注释）：
+#   1. storage-sqlite  给 tool_admission 域用的 SQLite 后端；
+#   2. tool-admission  本包主入口（服务半）：存储、注册表、判定、全局拦截，以及
+#                      config_view / config_edit 两个工具的全局注册；
+#   3. preset-...      唯一一个「工具准入编辑」预设，其 dsh-tool-admission/host 行
+#                      在编辑会话里打标记并收窄工具；
+#   4. storage-domain  覆盖既有行，把 tool_admission 域路由到 sqlite。
+#
+# 硬依赖只有一条：storage-domain 的 apply 会把 backend 与 routes 的值当成后端服务名
+# 去 inject（@deepseek-ai/dsh-storage-domain/lib/index.js:464-477），所以 storage-sqlite
+# 行必须存在且能加载；否则 domain 行等不到 storageBackend.sqlite，整个 storageDomain
+# 设施不会挂载。本机 0.2.2-rc.2 未随包提供 @deepseek-ai/dsh-storage-sqlite，
+# 安装前须先确认它能从 profile 解析（这是有意暴露的失败，不做条件化路由）。
+#
+# 预设里的技能目录用 baseUrl 解析本包：Loader 的 JavaScript 表达式在 entry 的 Cordis
+# 上下文里求值（cordis-plugin-loader/src/config/utils.ts:5-9 的 with (ctx)），而
+# ctx.baseUrl 在启动时被设为 profile 目录 URL（dsh-app-boot/src/index.ts:1242）。
+# 所以 ./package.json 必须导出。
+#
+# TODO(package.json dsh.client.inject)：暂时留空数组。面板挂在哪个宿主 slot 定下来
+# 之后，再按真正 import 的 client 包名填写（inject 是包名，不是服务名或行 id）。
+- insert:
+    - id: storage-sqlite
+      name: '@deepseek-ai/dsh-storage-sqlite'
+      inject: ['storage']
+      config:
+        path: !!js dshHomePath('tool-admission', 'admission.db')
+
+    - id: tool-admission
+      name: 'dsh-tool-admission'
+      inject: ['tools']
+
+    - id: preset-tool-admission-config-edit
+      name: '@deepseek-ai/dsh-agent-preset'
+      config:
+        id: tool-admission-config-edit
+        name: 工具准入编辑
+        description: 在专用会话里查看与修改工具准入配置：工具边、引用、模式与拒绝话术。改动写入脏数据，不动注册方基线。
+        order: 10
+        plugins:
+          - id: persona
+            name: '@deepseek-ai/dsh-persona'
+            config:
+              prefix: |-
+                你正在编辑工具准入配置。这里只做配置的查看与修改，不写代码、不跑项目命令。改之前先看，改完报告改了什么；遇到坏图（成环、同层冲突）停手并指出冲突的两个配置。
+
+          - id: admission-edit
+            name: 'dsh-tool-admission/host'
+            inject: ['tools']
+            config:
+              allowModelEdit: true
+
+          # compaction-basic 自己就是 compaction 服务的实现（BasicCompactionEngine
+          # extends CompactionEngine）；web 层禁用了 host 的那一行，改由每个预设各挂一份。
+          # 必须像 standard/minimal 一样包在 isolate 组里，否则两个预设的 compaction
+          # 实例会在同一 realm 里冲突。
+          - id: compaction
+            name: cordis:group
+            group: true
+            isolate:
+              compaction: true
+            config:
+              - id: compaction-basic
+                name: '@deepseek-ai/dsh-compaction-basic'
+
+          - id: skill-filesystem
+            name: '@deepseek-ai/dsh-skill-filesystem'
+            config:
+              customSkillDirs:
+                - !!js process.getBuiltinModule('node:path').join(process.getBuiltinModule('node:path').dirname(process.getBuiltinModule('node:module').createRequire(baseUrl).resolve('dsh-tool-admission/package.json')), 'skills')
+
+          - id: tool-skill
+            name: '@deepseek-ai/dsh-tool-skill'
+
+# 只把 tool_admission 域路由到 SQLite，其余域保持既有 json 后端。
+# 覆盖会整体替换该行的 config（不深合并），所以 backend 必须重述。
+- id: storage-domain
+  config:
+    backend: json
+    routes:
+      tool_admission: sqlite

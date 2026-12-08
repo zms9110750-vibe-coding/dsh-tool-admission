@@ -1,0 +1,247 @@
+/**
+ * 浏览器端的线协议：只描述形状与请求体，不含任何 fetch 与状态。
+ *
+ * 形状的权威是 `src/host/api.ts`（Host 侧不导出线协议类型给浏览器，浏览器半端
+ * 也不能 import 宿主包），所以这里是**手抄的一份**：字段名、可缺省性必须与
+ * `api.ts` 的 zod schema 对齐，改线协议时两边一起改。
+ *
+ * 一个命名约定，容易踩：线上"配置名"的字段是 `name`（`api.ts` 的 `writeBase`），
+ * 不是 `config`。`config` 只出现在注册表内部的参数里。所有写请求都在
+ * {@link writeBody} 里落地，换字段名只需要改这一处。
+ */
+
+export type Mode = 'whitelist' | 'blacklist'
+export type EdgeState = 'include' | 'exclude' | 'unset'
+export type ConfigSource = 'user' | 'registrant' | 'provider'
+
+/** 脏覆盖明细；`refs`/`edges` 是"哪一条有覆盖"，与 `applied` 无关。 */
+export interface DirtyState {
+  readonly present: boolean
+  readonly applied: boolean
+  readonly refs: readonly string[]
+  readonly edges: readonly string[]
+  readonly mode: boolean
+  readonly prompt: boolean
+}
+
+/** 显式边；`unset` 按定义不是一条边，所以不会出现在这里。 */
+export interface ConfigEdgeView {
+  readonly tool: string
+  readonly state: 'include' | 'exclude'
+}
+
+/** 一条配置的生效视图；锁住时已是基线值。 */
+export interface ConfigView {
+  /** 「组/配置」，与 `evaluate` 的输出一致。 */
+  readonly key: string
+  readonly group: string
+  readonly name: string
+  /** 规范化后的完整配置名。 */
+  readonly display: string
+  readonly mode: Mode
+  readonly locked: boolean
+  readonly edges: readonly ConfigEdgeView[]
+  readonly refs: readonly string[]
+  readonly prompt: string
+  readonly dirty: DirtyState
+  readonly source: ConfigSource
+}
+
+/** 组的只读视图；`display` 是"语言 → 显示名"。 */
+export interface GroupView {
+  readonly id: string
+  readonly display: Readonly<Record<string, string>>
+  readonly owner: string
+  readonly editable: boolean
+  readonly working: boolean
+}
+
+/** 候选：切换列表里能被用户选中的配置。 */
+export interface CandidateView {
+  readonly group: string
+  readonly name: string
+  readonly display: string
+}
+
+/** 每组的生效配置；`working` 是组的全局开关。 */
+export interface ActiveConfigView {
+  readonly group: string
+  readonly working: boolean
+  readonly config: {
+    readonly key: string
+    readonly mode: Mode
+    readonly edges: readonly ConfigEdgeView[]
+    readonly refs: readonly string[]
+  }
+}
+
+/**
+ * 工具目录项。
+ * `source` 是右栏非 MCP 分组用的来源名（内置 / 插件名）；缺省时归入"其他"。
+ */
+export interface ToolInfo {
+  readonly name: string
+  readonly description?: string
+  /** MCP 服务器名；非 MCP 时缺省。 */
+  readonly mcpServer?: string
+  readonly source?: string
+  readonly readOnly?: boolean
+  readonly destructive?: boolean
+  readonly idempotent?: boolean
+  readonly openWorld?: boolean
+}
+
+export interface DegradedView {
+  readonly active: boolean
+  readonly code?: 'storage-open-failed' | 'repository-init-failed'
+  readonly detail?: string
+}
+
+/** 一张图坏在哪；`reason` 为 `cycle` 时带链路。 */
+export interface BrokenView {
+  readonly reason: 'cycle' | 'same-level-conflict'
+  readonly cycle?: readonly string[]
+  readonly level?: number
+  readonly include?: readonly string[]
+  readonly exclude?: readonly string[]
+}
+
+/** 面板一次拉取的全量状态。 */
+export interface Snapshot {
+  readonly revision: number
+  readonly session?: string
+  readonly degraded: DegradedView
+  readonly groups: readonly GroupView[]
+  readonly configs: readonly ConfigView[]
+  readonly candidates: readonly CandidateView[]
+  readonly active: readonly ActiveConfigView[]
+  readonly tools: readonly ToolInfo[]
+  /** 为真时 `tools` 必为空：显示"不可用"，不是"没有工具"。 */
+  readonly toolsUnavailable: boolean
+  /** 键为「组/配置」；没有坏图时缺省。 */
+  readonly broken?: Readonly<Record<string, BrokenView>>
+}
+
+export type ApiErrorCode =
+  | 'invalid-request'
+  | 'unknown-op'
+  | 'payload-too-large'
+  | 'method-not-allowed'
+  | 'not-found'
+  | 'locked'
+  | 'invalid'
+  | 'storage'
+  | 'would-break'
+  | 'internal'
+
+/** 服务端错误 + 客户端本地的传输错误（`network` 只在这里出现）。 */
+export interface ApiError {
+  readonly code: ApiErrorCode | 'network'
+  readonly message: string
+  readonly field?: string
+  readonly group?: string
+  readonly name?: string
+  readonly target?: string
+  readonly detail?: string
+  readonly conflict?: WouldBreakConflict
+}
+
+/** `would-break` 的冲突现场。 */
+export interface WouldBreakConflict {
+  readonly cycle?: readonly string[]
+  readonly level?: number
+  readonly include?: readonly string[]
+  readonly exclude?: readonly string[]
+}
+
+export interface PingData {
+  readonly revision: number
+  readonly changed: boolean
+}
+
+export interface ToolsData {
+  readonly tools: readonly ToolInfo[]
+  readonly toolsUnavailable: boolean
+}
+
+/** 写请求的回包：一律带新快照；只有 `addConfig` 多带 `created`/`key`。 */
+export interface WriteData {
+  readonly snapshot: Snapshot
+  readonly created?: boolean
+  readonly key?: string
+}
+
+/** 读请求体。 */
+export type ReadRequest =
+  | { readonly op: 'snapshot'; readonly session?: string }
+  | { readonly op: 'ping'; readonly revision: number }
+  | { readonly op: 'tools' }
+
+/** 写 op 的公共字段；`session` 只决定"回哪一份快照"。 */
+export interface WriteBase {
+  readonly session?: string
+  readonly group: string
+  readonly name: string
+}
+
+export type WriteRequest =
+  | (WriteBase & { readonly op: 'resetConfig' })
+  | (WriteBase & { readonly op: 'removeConfig' })
+  | (WriteBase & { readonly op: 'setListed'; readonly listed: boolean })
+  | (WriteBase & { readonly op: 'renameConfig'; readonly newName: string })
+  | (WriteBase & { readonly op: 'clearRefOverride'; readonly ref: string })
+  | (WriteBase & { readonly op: 'clearEdgeOverride'; readonly tool: string })
+  | (WriteBase & { readonly op: 'setEdge'; readonly tool: string; readonly state: EdgeState })
+  | (WriteBase & { readonly op: 'setRef'; readonly ref: string; readonly included: boolean })
+  | (WriteBase & { readonly op: 'setMode'; readonly mode: Mode })
+  | (WriteBase & { readonly op: 'setPrompt'; readonly prompt: string })
+  | {
+      readonly op: 'addConfig'
+      readonly session?: string
+      readonly group: string
+      readonly name: string
+      readonly mode?: Mode
+      readonly edges?: Readonly<Record<string, EdgeState>>
+      readonly refs?: readonly string[]
+      readonly prompt?: string
+      readonly listed?: boolean
+    }
+  | { readonly op: 'setWorking'; readonly session?: string; readonly group: string; readonly working: boolean }
+  | { readonly op: 'setActive'; readonly session?: string; readonly group: string; readonly name: string | null }
+
+export type RequestBody = ReadRequest | WriteRequest
+
+/** 成功信封。 */
+export interface OkEnvelope<T> {
+  readonly ok: true
+  readonly data: T
+}
+
+/** 失败信封。 */
+export interface FailEnvelope {
+  readonly ok: false
+  readonly error: ApiError
+}
+
+export type Envelope<T> = OkEnvelope<T> | FailEnvelope
+
+/**
+ * 把写请求收敛成线上形状。
+ *
+ * 现在线上就叫 `name`；如果 Host 改成 `config`，只改这里返回对象的键名与
+ * {@link WriteRequest} 的字段，组件不用动。
+ * @param request - 组件发出的写请求。
+ * @returns 可直接 `JSON.stringify` 的请求体。
+ */
+export function writeBody(request: WriteRequest): WriteRequest {
+  return request
+}
+
+/** 判断是不是写请求。 */
+export function isWrite(request: RequestBody): request is WriteRequest {
+  return !(
+    request.op === 'snapshot'
+    || request.op === 'ping'
+    || request.op === 'tools'
+  )
+}

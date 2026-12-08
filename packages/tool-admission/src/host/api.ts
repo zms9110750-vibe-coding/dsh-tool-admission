@@ -1,0 +1,745 @@
+/**
+ * 工具准入的 Host HTTP 协议层：信封、逐 op 校验、快照组装与错误映射。
+ *
+ * 与传输解耦：这里只收 `Request`、回 `Response`，不认识 cordis、不注册路由，
+ * 便于直接对 handler 做单测；路由与生命周期在 `http.ts`。
+ *
+ * 两条不变量：
+ * 1. handler 永不抛：所有失败都折成 `{ ok: false, error }`。宿主 webserver 对未捕获的
+ *    handler rejection 只回 400 空体，面板会拿到没有 JSON 的响应。
+ * 2. 错误码只认结构（`kind`），不认中文消息前缀——注册表正在把错误类型化，
+ *    消息文案随时可改，前缀匹配是不能背的债。
+ */
+
+import { z } from 'zod'
+import type { Mode } from '../shared/types.js'
+import { RegistryError } from './registry/errors.js'
+import type {
+  ActiveConfig,
+  CandidateView,
+  ConfigEdgeView,
+  ConfigView,
+  GroupView,
+  Registry,
+  WouldBreakConflict,
+} from './registry.js'
+
+/** 单次请求体上限：面板的写请求只有配置字段，1 MiB 足够，且远小于平台默认的 300 MiB。 */
+export const MAX_BODY_BYTES = 1024 * 1024
+
+/** 存储降级的原因码；由 host 入口在打开存储时判定。 */
+export type DegradedCode = 'storage-open-failed' | 'repository-init-failed'
+
+/** 存储降级信息：`active` 为真时改动只在内存里，面板应提示"改动不会保存"。 */
+export interface DegradedView {
+  readonly active: boolean
+  readonly code?: DegradedCode
+  /** 给人看的补充原因；不含本机路径。 */
+  readonly detail?: string
+}
+
+/** 一张图坏在哪；与注册表的坏图试算同形，由 `brokenOf` 钩子注入。 */
+export interface BrokenView {
+  readonly reason: 'cycle' | 'same-level-conflict'
+  readonly cycle?: readonly string[]
+  readonly level?: number
+  readonly include?: readonly string[]
+  readonly exclude?: readonly string[]
+}
+
+/**
+ * 坏图判定钩子：入参是「组/配置」，返回该配置的坏图现场。
+ *
+ * 判定本身由注册表提供（`registry.healthOf()`）；HTTP 层只负责把它折成面板要的字段，
+ * 不重写环/同层冲突的算法。缺省时快照不带 `broken`。
+ */
+export type BrokenOf = (root: string) => BrokenView | undefined
+
+/**
+ * 工具目录项（线协议形状）。
+ *
+ * 目录本身是 per-agent-scope 的，Host scope 怎么取、MCP 来源怎么解析都不是 HTTP 层的事：
+ * 这一层只定义面板要读的字段，取值由 host 入口的 `listTools` 钩子提供。
+ * `mcpServer` 缺省表示"不是 MCP 或前缀解析失败"——按约定，解析失败不报错、不归组。
+ */
+export interface ToolInfo {
+  readonly name: string
+  readonly description?: string
+  /** MCP 服务器名（`mcp__<server>__<tool>` 的 `<server>`）；非 MCP 时缺省。 */
+  readonly mcpServer?: string
+  /** 右栏四个筛选位；缺省按 false 处理。 */
+  readonly readOnly?: boolean
+  readonly destructive?: boolean
+  readonly idempotent?: boolean
+  readonly openWorld?: boolean
+}
+
+/** 生效视图里的一条激活配置；`edges` 转成数组，避免 Map 序列化成 `{}`。 */
+export interface ActiveConfigView {
+  readonly group: string
+  readonly working: boolean
+  readonly config: {
+    readonly key: string
+    readonly mode: Mode
+    readonly edges: readonly ConfigEdgeView[]
+    readonly refs: readonly string[]
+  }
+}
+
+/** 面板一次拉取的全量状态。读同步组装，等价于注册表某一瞬间的一致视图。 */
+export interface Snapshot {
+  /** 进程内单调计数器，重启归零；面板只能拿它比较"变没变"，不能当跨重启版本号。 */
+  readonly revision: number
+  readonly session?: string
+  readonly degraded: DegradedView
+  readonly groups: readonly GroupView[]
+  readonly configs: readonly ConfigView[]
+  readonly candidates: readonly CandidateView[]
+  readonly active: readonly ActiveConfigView[]
+  /** 工具目录；`toolsUnavailable` 为真时为空数组，表示面板应显示"不可用"而不是"没有工具"。 */
+  readonly tools: readonly ToolInfo[]
+  readonly toolsUnavailable: boolean
+  /** 坏图视图，键为「组/配置」；没有坏图或未提供 `brokenOf` 时缺省。 */
+  readonly broken?: Readonly<Record<string, BrokenView>>
+}
+
+/** 协议层错误码；`not-found`/`locked`/`invalid`/`storage`/`would-break` 与注册表 `kind` 同名。 */
+export type ApiErrorCode =
+  | 'invalid-request'
+  | 'unknown-op'
+  | 'payload-too-large'
+  | 'method-not-allowed'
+  | 'not-found'
+  | 'locked'
+  | 'invalid'
+  | 'storage'
+  | 'would-break'
+  | 'internal'
+
+/** 失败信封里的错误对象；面板按 `code` 本地化，`field` 做表单内联。 */
+export interface ApiError {
+  readonly code: ApiErrorCode
+  readonly message: string
+  /** 出错字段的路径，如 `session`、`edges.shell`。 */
+  readonly field?: string
+  readonly group?: string
+  readonly name?: string
+  /** 具体是哪个工具边或哪条引用。 */
+  readonly target?: string
+  /** 补充原因；不给原始底层错误文本。 */
+  readonly detail?: string
+  /** `would-break` 时带冲突现场，面板据此高亮冲突两端。 */
+  readonly conflict?: WouldBreakConflict
+}
+
+/** `createToolAdmissionApi` 的依赖；全部是注入项，便于单测与宿主接线。 */
+export interface ToolAdmissionApiOptions {
+  readonly registry: Registry
+  readonly getRevision: () => number
+  readonly degraded?: DegradedView
+  /** 坏图判定；缺省时快照不带 `broken`。 */
+  readonly brokenOf?: BrokenOf
+  /** 工具目录；缺省时 `tools` 为空、`toolsUnavailable` 为真。 */
+  readonly listTools?: () => readonly ToolInfo[]
+  /** 内部错误留痕；不改变响应内容。 */
+  readonly onError?: (error: unknown) => void
+}
+
+const sessionSchema = z.string().min(1).max(200)
+const groupSchema = z.string().min(1).max(200)
+const nameSchema = z.string().min(1).max(200)
+const toolSchema = z.string().min(1).max(200)
+const refSchema = z.string().min(1).max(400)
+const modeSchema = z.enum(['whitelist', 'blacklist'])
+const edgeStateSchema = z.enum(['include', 'exclude', 'unset'])
+
+const snapshotRequest = z.strictObject({
+  op: z.literal('snapshot'),
+  session: sessionSchema.optional(),
+})
+
+const pingRequest = z.strictObject({
+  op: z.literal('ping'),
+  revision: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
+})
+
+const toolsRequest = z.strictObject({
+  op: z.literal('tools'),
+})
+
+/**
+ * 写请求的公共骨架：`session` 只用于"写完回哪一份快照"，不参与写本身
+ * （只有 `setActive` 把它当会话覆盖的键）。面板带上它，回包就和当前视图同视角。
+ */
+const writeBase = {
+  session: sessionSchema.optional(),
+  group: groupSchema,
+  name: nameSchema,
+}
+
+const addConfigRequest = z.strictObject({
+  op: z.literal('addConfig'),
+  session: sessionSchema.optional(),
+  group: groupSchema,
+  name: nameSchema,
+  mode: modeSchema.optional(),
+  edges: z.record(toolSchema, edgeStateSchema).optional(),
+  refs: z.array(refSchema).max(200).optional(),
+  prompt: z.string().max(20_000).optional(),
+  listed: z.boolean().optional(),
+})
+
+const setListedRequest = z.strictObject({
+  op: z.literal('setListed'),
+  ...writeBase,
+  listed: z.boolean(),
+})
+
+const renameConfigRequest = z.strictObject({
+  op: z.literal('renameConfig'),
+  ...writeBase,
+  newName: nameSchema,
+})
+
+const removeConfigRequest = z.strictObject({
+  op: z.literal('removeConfig'),
+  ...writeBase,
+})
+
+const clearRefOverrideRequest = z.strictObject({
+  op: z.literal('clearRefOverride'),
+  ...writeBase,
+  ref: refSchema,
+})
+
+const clearEdgeOverrideRequest = z.strictObject({
+  op: z.literal('clearEdgeOverride'),
+  ...writeBase,
+  tool: toolSchema,
+})
+
+const setWorkingRequest = z.strictObject({
+  op: z.literal('setWorking'),
+  session: sessionSchema.optional(),
+  group: groupSchema,
+  working: z.boolean(),
+})
+
+const setActiveRequest = z.strictObject({
+  op: z.literal('setActive'),
+  session: sessionSchema.optional(),
+  group: groupSchema,
+  name: nameSchema.nullable(),
+})
+
+const resetConfigRequest = z.strictObject({
+  op: z.literal('resetConfig'),
+  ...writeBase,
+})
+
+const setEdgeRequest = z.strictObject({
+  op: z.literal('setEdge'),
+  ...writeBase,
+  tool: toolSchema,
+  state: edgeStateSchema,
+})
+
+const setRefRequest = z.strictObject({
+  op: z.literal('setRef'),
+  ...writeBase,
+  ref: refSchema,
+  included: z.boolean(),
+})
+
+const setModeRequest = z.strictObject({
+  op: z.literal('setMode'),
+  ...writeBase,
+  mode: modeSchema,
+})
+
+const setPromptRequest = z.strictObject({
+  op: z.literal('setPrompt'),
+  ...writeBase,
+  prompt: z.string().max(20_000),
+})
+
+const writeRequests = [
+  addConfigRequest,
+  setListedRequest,
+  renameConfigRequest,
+  removeConfigRequest,
+  clearRefOverrideRequest,
+  clearEdgeOverrideRequest,
+  setWorkingRequest,
+  setActiveRequest,
+  resetConfigRequest,
+  setEdgeRequest,
+  setRefRequest,
+  setModeRequest,
+  setPromptRequest,
+] as const
+
+const requestSchema = z.discriminatedUnion('op', [
+  snapshotRequest,
+  pingRequest,
+  toolsRequest,
+  ...writeRequests,
+])
+
+type RequestInput = z.infer<typeof requestSchema>
+type WriteInput = Exclude<RequestInput, { op: 'snapshot' } | { op: 'ping' } | { op: 'tools' }>
+
+const OP_NAMES: readonly string[] = [
+  'snapshot',
+  'ping',
+  'tools',
+  'addConfig',
+  'setListed',
+  'renameConfig',
+  'removeConfig',
+  'clearRefOverride',
+  'clearEdgeOverride',
+  'setWorking',
+  'setActive',
+  'resetConfig',
+  'setEdge',
+  'setRef',
+  'setMode',
+  'setPrompt',
+]
+
+/** 与注册表 `RegistryErrorKind` 对齐的状态码；新增 kind 必须在这里显式登记。 */
+const KIND_STATUS: Readonly<Record<string, number>> = {
+  'not-found': 404,
+  locked: 409,
+  invalid: 400,
+  storage: 500,
+  'would-break': 409,
+}
+
+/** 把注册表错误折成 HTTP 状态与面板可显示的字段；未知形状一律 500 且不泄露原文。 */
+export function mapRegistryError(
+  error: unknown,
+  context: { group?: string; name?: string; target?: string } = {},
+): { status: number; error: ApiError } {
+  const kind = readKind(error)
+  const status = kind === undefined ? undefined : KIND_STATUS[kind]
+  if (kind === undefined || status === undefined) {
+    return { status: 500, error: { code: 'internal', message: '内部错误' } }
+  }
+
+  if (kind === 'storage') {
+    // 落库错误可能带本机路径，只留一句能显示的，原文由 onError 进日志。
+    return { status, error: { code: 'storage', message: '写入失败，未生效' } }
+  }
+
+  const details = { ...contextOf(context), ...detailsOf(error) }
+  if (kind === 'would-break') {
+    const conflict = readConflict(error)
+    return {
+      status,
+      error: {
+        code: 'would-break',
+        message: messageOf(error, '这次编辑会造出坏图'),
+        ...details,
+        ...(conflict === undefined ? {} : { conflict }),
+      },
+    }
+  }
+
+  return {
+    status,
+    error: {
+      code: kind as ApiErrorCode,
+      message: messageOf(error, '请求失败'),
+      ...details,
+    },
+  }
+}
+
+/** 建一个纯 handler：`Request → Response`，不依赖任何宿主服务。 */
+export function createToolAdmissionApi(
+  options: ToolAdmissionApiOptions,
+): (request: Request) => Promise<Response> {
+  const degraded = options.degraded ?? { active: false }
+
+  return async (request) => {
+    try {
+      if (request.method !== 'POST') {
+        return fail(405, {
+          code: 'method-not-allowed',
+          message: '只接受 POST',
+        }, { allow: 'POST' })
+      }
+
+      const declared = request.headers.get('content-length')
+      if (declared !== null && Number(declared) > MAX_BODY_BYTES) {
+        return fail(413, { code: 'payload-too-large', message: '请求体过大' })
+      }
+
+      let text: string
+      try {
+        text = await request.text()
+      } catch {
+        return fail(400, { code: 'invalid-request', message: '读不到请求体' })
+      }
+      // 部署未必带 content-length（分块体、或桥接层没转写），按实际字节再挡一次。
+      if (new TextEncoder().encode(text).byteLength > MAX_BODY_BYTES) {
+        return fail(413, { code: 'payload-too-large', message: '请求体过大' })
+      }
+
+      let raw: unknown
+      try {
+        raw = JSON.parse(text)
+      } catch {
+        return fail(400, { code: 'invalid-request', message: '请求体不是合法的 JSON' })
+      }
+      if (!isRecord(raw)) {
+        return fail(400, { code: 'invalid-request', message: '请求体必须是 JSON 对象' })
+      }
+
+      const op = raw.op
+      if (typeof op !== 'string') {
+        return fail(400, { code: 'invalid-request', message: '缺少操作名', field: 'op' })
+      }
+      if (!OP_NAMES.includes(op)) {
+        return fail(400, {
+          code: 'unknown-op',
+          message: `未知操作：${op.slice(0, 64)}`,
+          field: 'op',
+        })
+      }
+
+      const parsed = requestSchema.safeParse(raw)
+      if (!parsed.success) {
+        const issue = parsed.error.issues[0]
+        return fail(400, {
+          code: 'invalid-request',
+          message: '请求字段不合法',
+          ...(issue === undefined ? {} : { field: fieldOf(issue), detail: issue.message }),
+        })
+      }
+
+      switch (parsed.data.op) {
+        case 'snapshot':
+          return ok(buildSnapshot(options, degraded, parsed.data.session))
+        case 'ping':
+          return ok({ revision: options.getRevision(), changed: options.getRevision() !== parsed.data.revision })
+        case 'tools':
+          return ok(readTools(options))
+        default:
+          return await handleWrite(options, degraded, parsed.data)
+      }
+    } catch (error) {
+      options.onError?.(error)
+      return fail(500, { code: 'internal', message: '内部错误' })
+    }
+  }
+}
+
+/**
+ * 写 op：每个请求一次注册表调用，成功后回全量快照（v1 不做增量）。
+ *
+ * 写路径上的错误都是 `RegistryError`，统一按 `kind` 映射；`context` 只在错误本身
+ * 没带定位字段时补位（注册表的错误通常自带 `group/name/target`）。
+ */
+async function handleWrite(
+  options: ToolAdmissionApiOptions,
+  degraded: DegradedView,
+  request: WriteInput,
+): Promise<Response> {
+  const context = writeContext(request)
+  try {
+    switch (request.op) {
+      case 'addConfig': {
+        if (request.group !== 'user') {
+          // 外部组归注册方所有：面板只能在用户组新建配置。
+          throw new RegistryError('invalid', `只能在用户组新建配置：${request.group}`, {
+            field: 'group',
+            group: request.group,
+          })
+        }
+        const result = await options.registry.userGroup().addConfig({
+          name: request.name,
+          ...(request.mode === undefined ? {} : { mode: request.mode }),
+          ...(request.edges === undefined ? {} : { edges: request.edges }),
+          ...(request.refs === undefined ? {} : { refs: request.refs }),
+          ...(request.prompt === undefined ? {} : { message: request.prompt }),
+          ...(request.listed === undefined ? {} : { listed: request.listed }),
+        })
+        return ok({
+          snapshot: buildSnapshot(options, degraded, request.session),
+          created: result.created,
+          key: result.key,
+        })
+      }
+      case 'setListed':
+        await options.registry.setListed({ group: request.group, name: request.name, listed: request.listed })
+        break
+      case 'renameConfig':
+        await options.registry.renameConfig({
+          group: request.group,
+          name: request.name,
+          newName: request.newName,
+        })
+        break
+      case 'removeConfig':
+        await options.registry.removeConfig({ group: request.group, name: request.name })
+        break
+      case 'clearRefOverride':
+        await options.registry.clearRefOverride({
+          group: request.group,
+          name: request.name,
+          ref: request.ref,
+        })
+        break
+      case 'clearEdgeOverride':
+        await options.registry.clearEdgeOverride({
+          group: request.group,
+          name: request.name,
+          tool: request.tool,
+        })
+        break
+      case 'setWorking':
+        await options.registry.setWorking({ group: request.group, working: request.working })
+        break
+      case 'setActive':
+        await options.registry.setActive({
+          group: request.group,
+          config: request.name,
+          ...(request.session === undefined ? {} : { session: request.session }),
+        })
+        break
+      case 'resetConfig':
+        await options.registry.resetConfig({ group: request.group, config: request.name })
+        break
+      case 'setEdge':
+        await options.registry.setEdge({
+          group: request.group,
+          config: request.name,
+          tool: request.tool,
+          state: request.state,
+        })
+        break
+      case 'setRef':
+        await options.registry.setRef({
+          group: request.group,
+          config: request.name,
+          ref: request.ref,
+          included: request.included,
+        })
+        break
+      case 'setMode':
+        await options.registry.setMode({ group: request.group, config: request.name, mode: request.mode })
+        break
+      case 'setPrompt':
+        await options.registry.setPrompt({
+          group: request.group,
+          config: request.name,
+          prompt: request.prompt,
+        })
+        break
+    }
+    return ok({ snapshot: buildSnapshot(options, degraded, request.session) })
+  } catch (error) {
+    const mapped = mapRegistryError(error, context)
+    // 只有服务端故障值得留痕；用户输入错误（400/409）是正常路径。
+    if (mapped.status >= 500) options.onError?.(error)
+    return fail(mapped.status, mapped.error)
+  }
+}
+
+/** 出错时的定位补位；注册表错误自带的字段会覆盖这里。 */
+function writeContext(request: WriteInput): { group?: string; name?: string; target?: string } {
+  const name = 'name' in request && request.name !== null ? request.name : undefined
+  const base: { group?: string; name?: string; target?: string } = {
+    group: request.group,
+    ...(name === undefined ? {} : { name }),
+  }
+  switch (request.op) {
+    case 'setEdge':
+    case 'clearEdgeOverride':
+      return { ...base, target: request.tool }
+    case 'setRef':
+    case 'clearRefOverride':
+      return { ...base, target: request.ref }
+    case 'renameConfig':
+      return { ...base, target: request.newName }
+    default:
+      return base
+  }
+}
+
+// ── 快照 ────────────────────────────────────────────────────────────────
+
+function buildSnapshot(
+  options: ToolAdmissionApiOptions,
+  degraded: DegradedView,
+  session: string | undefined,
+): Snapshot {
+  const configs = options.registry.listConfigs()
+  const tools = readTools(options)
+  const broken = options.brokenOf === undefined ? undefined : readBroken(configs, options.brokenOf)
+
+  return {
+    revision: options.getRevision(),
+    ...(session === undefined ? {} : { session }),
+    degraded,
+    groups: options.registry.listGroups(),
+    configs,
+    candidates: options.registry.candidates(),
+    active: options.registry.activeConfigs(session).map(activeView),
+    tools: tools.tools,
+    toolsUnavailable: tools.toolsUnavailable,
+    ...(broken === undefined ? {} : { broken }),
+  }
+}
+
+function activeView(active: ActiveConfig): ActiveConfigView {
+  const edges: ConfigEdgeView[] = []
+  for (const [tool, state] of active.config.edges) {
+    // `unset` 按定义不是一条边；resolve 之后理论上也不会出现，仍然挡一道。
+    if (state !== 'include' && state !== 'exclude') continue
+    edges.push({ tool, state })
+  }
+  edges.sort((a, b) => (a.tool < b.tool ? -1 : a.tool > b.tool ? 1 : 0))
+
+  return {
+    group: active.group,
+    working: active.working,
+    config: {
+      key: active.config.key,
+      mode: active.config.mode,
+      edges,
+      refs: [...active.config.refs],
+    },
+  }
+}
+
+/**
+ * 逐配置算坏图。
+ *
+ * 只算"有引用"的配置：没有引用的配置自成一层，既成不了环，也不会有同层冲突。
+ * 判定函数由注册表提供（`brokenOf`），这里只做字段折形。
+ */
+function readBroken(
+  configs: readonly ConfigView[],
+  brokenOf: BrokenOf,
+): Record<string, BrokenView> | undefined {
+  const broken: Record<string, BrokenView> = {}
+  let found = false
+  for (const view of configs) {
+    if (view.refs.length === 0) continue
+    const state = brokenOf(view.key)
+    if (state === undefined) continue
+    broken[view.key] = state
+    found = true
+  }
+  return found ? broken : undefined
+}
+
+/** 工具目录：钩子缺失或抛错都只是"不可用"，不影响快照其余字段。 */
+function readTools(options: ToolAdmissionApiOptions): {
+  tools: readonly ToolInfo[]
+  toolsUnavailable: boolean
+} {
+  if (options.listTools === undefined) return { tools: [], toolsUnavailable: true }
+  try {
+    const tools = options.listTools()
+    if (!Array.isArray(tools)) return { tools: [], toolsUnavailable: true }
+    return { tools, toolsUnavailable: false }
+  } catch (error) {
+    options.onError?.(error)
+    return { tools: [], toolsUnavailable: true }
+  }
+}
+
+// ── 小工具 ──────────────────────────────────────────────────────────────
+
+function ok(data: unknown): Response {
+  return json({ ok: true, data }, 200)
+}
+
+function fail(status: number, error: ApiError, headers?: Record<string, string>): Response {
+  return json({ ok: false, error }, status, headers)
+}
+
+function json(value: unknown, status: number, headers?: Record<string, string>): Response {
+  return new Response(JSON.stringify(value), {
+    status,
+    headers: {
+      'content-type': 'application/json; charset=utf-8',
+      'cache-control': 'no-store',
+      ...headers,
+    },
+  })
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function readKind(error: unknown): string | undefined {
+  const kind = (error as { kind?: unknown } | null | undefined)?.kind
+  return typeof kind === 'string' ? kind : undefined
+}
+
+function readConflict(error: unknown): WouldBreakConflict | undefined {
+  const conflict = (error as { conflict?: unknown } | null | undefined)?.conflict
+  return isRecord(conflict) ? (conflict as WouldBreakConflict) : undefined
+}
+
+/**
+ * 注册表错误自带的定位字段（`RegistryError.details`）。
+ *
+ * `name` 要注意：`RegistryError` 用实例的 `name` 存配置名，没给配置名时退回类名
+ * `'RegistryError'`，这两种都不是配置名。
+ */
+function detailsOf(error: unknown): { field?: string; group?: string; name?: string; target?: string } {
+  const source = error as {
+    field?: unknown
+    group?: unknown
+    name?: unknown
+    target?: unknown
+  } | null | undefined
+  const details: { field?: string; group?: string; name?: string; target?: string } = {}
+
+  if (typeof source?.field === 'string' && source.field !== '') details.field = source.field
+  if (typeof source?.group === 'string' && source.group !== '') details.group = source.group
+  if (typeof source?.target === 'string' && source.target !== '') details.target = source.target
+
+  const name = source?.name
+  if (typeof name === 'string' && name !== '' && name !== 'RegistryError' && name !== 'Error') {
+    details.name = name
+  }
+  return details
+}
+
+function messageOf(error: unknown, fallback: string): string {
+  const message = (error as { message?: unknown } | null | undefined)?.message
+  return typeof message === 'string' && message !== '' ? message : fallback
+}
+
+function contextOf(context: { group?: string; name?: string; target?: string }): Partial<ApiError> {
+  return {
+    ...(context.group === undefined ? {} : { group: context.group }),
+    ...(context.name === undefined ? {} : { name: context.name }),
+    ...(context.target === undefined ? {} : { target: context.target }),
+  }
+}
+
+function fieldOf(issue: {
+  readonly code?: string
+  readonly path?: readonly PropertyKey[]
+  readonly keys?: readonly string[]
+} | undefined): string | undefined {
+  if (issue === undefined) return undefined
+  // 严格对象拒收多余字段时 Zod 给的是 `unrecognized_keys`，真正的字段名在 `keys` 里。
+  if (issue.code === 'unrecognized_keys') {
+    const key = issue.keys?.[0]
+    return key === undefined ? undefined : key
+  }
+  const path = issue.path
+  if (path === undefined || path.length === 0) return undefined
+  return path.map((segment) => String(segment)).join('.')
+}

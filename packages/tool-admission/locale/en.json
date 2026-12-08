@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Tool admission",
+    "description": "Decides which tools a session may call by checking admission configs before each call runs. Configs are grouped; each config holds a mode (whitelist or blacklist), three-state tool edges (include, exclude, unmentioned), cross-group references, and a denial message. Every working group's active config is checked without short-circuiting, and any denial rejects the call with that config's message. Use the Tool admission panel to create configs and turn groups off; activate one config per group in a session. Changing configs needs the Tool admission editing preset, because other sessions may only read them. Configs are stored in a SQLite database under the DeepSeek Harness home. When no config applies, or a config cannot be evaluated, the call is not blocked.",
+    "detail": "docs/DETAIL.md"
+  }
+}
