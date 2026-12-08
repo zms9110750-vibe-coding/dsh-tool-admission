@@ -494,3 +494,29 @@ test('Config 兜底话术默认取引擎口径，显式给则覆盖', () => {
   assert.deepEqual(Config.parse({}), { fallbackMessage: DEFAULT_FALLBACK_MESSAGE })
   assert.deepEqual(Config.parse({ fallbackMessage: '自定义' }), { fallbackMessage: '自定义' })
 })
+
+/**
+ * 主入口真正的校验入口不是 `parse`，是 cordis `fiber.resolveConfig` 里的
+ * `Config['~standard'].validate(config)`（cordis `src/fiber.ts:50-55`）。
+ * patch 行没有 `config` 键时传进来的就是 `undefined`，所以这一层必须自己兜住。
+ */
+function standardValidate(input: unknown) {
+  return Config['~standard'].validate(input)
+}
+
+test('Config 的 Standard Schema 入口：undefined 也返回默认值，不是校验失败', () => {
+  // 行上没有 config 键：cordis 传 undefined 进来，没有外层 .default 就是 invalid_type。
+  const missing = standardValidate(undefined)
+  assert.ok(!('issues' in missing), `undefined 不该产生 issues：${JSON.stringify(missing)}`)
+  assert.deepEqual(missing, { value: { fallbackMessage: DEFAULT_FALLBACK_MESSAGE } })
+})
+
+test('Config 的 Standard Schema 入口：空对象、显式覆盖都过校验且没有 issues', () => {
+  const empty = standardValidate({})
+  assert.ok(!('issues' in empty), `{} 不该产生 issues：${JSON.stringify(empty)}`)
+  assert.deepEqual(empty, { value: { fallbackMessage: DEFAULT_FALLBACK_MESSAGE } })
+
+  const custom = standardValidate({ fallbackMessage: '自定义' })
+  assert.ok(!('issues' in custom), `显式值不该产生 issues：${JSON.stringify(custom)}`)
+  assert.deepEqual(custom, { value: { fallbackMessage: '自定义' } })
+})

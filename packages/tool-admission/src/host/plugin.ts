@@ -51,10 +51,17 @@ export const SERVICE = 'toolAdmission'
 /** 引擎兜底话术（话术 v0.1-1）：说事实、给出口，占位只认 `{tool}` / `{config}`。 */
 export const DEFAULT_FALLBACK_MESSAGE = '本会话不能使用 {tool}，请先问用户。'
 
-/** 主入口的配置。`fallbackMessage` 是配置没写话术时引擎自带的那一段。 */
-export const Config = z.object({
-  fallbackMessage: z.string().default(DEFAULT_FALLBACK_MESSAGE),
-})
+/**
+ * 主入口的配置。`fallbackMessage` 是配置没写话术时引擎自带的那一段。
+ *
+ * 外层 `.default` 不能省：patch 里主入口那行没有 `config` 键，cordis 会拿
+ * `undefined` 去 `Config['~standard'].validate(...)`，没有这层就是 `invalid_type`
+ * 校验失败、整个 entry 不激活（而且它不在 `requiredStartupEntryIds` 里，只在
+ * `activationDiagnostic` 留一条 warn）。
+ */
+export const Config = z
+  .object({ fallbackMessage: z.string().default(DEFAULT_FALLBACK_MESSAGE) })
+  .default({ fallbackMessage: DEFAULT_FALLBACK_MESSAGE })
 
 export type PluginConfig = z.infer<typeof Config>
 
