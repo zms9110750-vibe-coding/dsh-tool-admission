@@ -1,0 +1,67 @@
+@using BlazorDemo.Models
+
+<div class="ta-row @(Selected ? "sel" : "") @(Nested ? "nested" : "") @(Config.Broken ? "broken" : "")" @onclick="RowClick">
+    @if (MultiMode)
+    {
+        <input type="checkbox" class="ta-check" checked="@Checked"
+               @onchange="() => OnToggleChecked.InvokeAsync(Config)" />
+    }
+
+    @if (!MultiMode)
+    {
+        <div class="ta-row-main">
+            @if (Renaming)
+            {
+                <input class="ta-rename" value="@RenameText"
+                       @oninput="e => OnRenameTextChanged.InvokeAsync(e.Value?.ToString() ?? string.Empty)"
+                       @onkeydown="OnRenameKeyDown" />
+            }
+            else
+            {
+                <button class="ta-icon" title="重命名" @onclick:stopPropagation="true"
+                        @onclick="() => OnStartRename.InvokeAsync(Config)">✎</button>
+            }
+
+            <span class="ta-name">@Config.Name</span>
+
+            <span class="ta-switch @(Config.Listed ? "on" : "")" title="候选"
+                  @onclick:stopPropagation="true" @onclick="() => OnToggleCandidate.InvokeAsync(Config)"></span>
+        </div>
+    }
+    else
+    {
+        <span class="ta-name">@Config.Name</span>
+    }
+
+    @if (Config.Broken)
+    {
+        <div class="ta-row-bad">配置损坏，引用成环</div>
+    }
+</div>
+
+@code {
+    [Parameter] public Config Config { get; set; } = new();
+    [Parameter] public bool Selected { get; set; }
+    [Parameter] public bool Nested { get; set; }
+    [Parameter] public bool MultiMode { get; set; }
+    [Parameter] public bool Checked { get; set; }
+    [Parameter] public bool Renaming { get; set; }
+    [Parameter] public string RenameText { get; set; } = "";
+
+    [Parameter] public EventCallback<Config> OnSelect { get; set; }
+    [Parameter] public EventCallback<Config> OnToggleChecked { get; set; }
+    [Parameter] public EventCallback<Config> OnToggleCandidate { get; set; }
+    [Parameter] public EventCallback<Config> OnStartRename { get; set; }
+    [Parameter] public EventCallback<Config> OnCommitRename { get; set; }
+    [Parameter] public EventCallback OnCancelRename { get; set; }
+    [Parameter] public EventCallback<string> OnRenameTextChanged { get; set; }
+
+    private Task RowClick()
+        => MultiMode ? OnToggleChecked.InvokeAsync(Config) : OnSelect.InvokeAsync(Config);
+
+    private async Task OnRenameKeyDown(KeyboardEventArgs e)
+    {
+        if (e.Key == "Enter") await OnCommitRename.InvokeAsync(Config);
+        else if (e.Key == "Escape") await OnCancelRename.InvokeAsync();
+    }
+}

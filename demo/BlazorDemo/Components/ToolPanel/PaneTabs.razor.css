@@ -1,0 +1,3 @@
+.ta-tabs { display: flex; gap: 6px; margin-bottom: 10px; }
+.ta-tab { flex: 1; height: 32px; border-radius: 7px; border: 1px solid #e3e6ec; background: #f7f8fa; font: inherit; font-size: 13px; cursor: pointer; }
+.ta-tab.on { background: #3d5afe; border-color: #3d5afe; color: #fff; }

@@ -1,0 +1,7 @@
+<input class="ta-search" placeholder="搜索工具…" value="@Value"
+       @oninput="e => OnInput.InvokeAsync(e.Value?.ToString() ?? string.Empty)" />
+
+@code {
+    [Parameter] public string Value { get; set; } = "";
+    [Parameter] public EventCallback<string> OnInput { get; set; }
+}

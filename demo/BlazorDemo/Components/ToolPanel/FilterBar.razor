@@ -1,0 +1,21 @@
+<div class="ta-filter">
+    <SearchInput Value="@Search" OnInput="@OnSearch" />
+
+    <div class="ta-meta">
+        <MetaToggle Meta="readonly" Label="只读" Value="@FilterReadOnly" OnToggle="@OnFilter" />
+        <MetaToggle Meta="destructive" Label="破坏" Value="@FilterDestructive" OnToggle="@OnFilter" />
+        <MetaToggle Meta="idempotent" Label="幂等" Value="@FilterIdempotent" OnToggle="@OnFilter" />
+        <MetaToggle Meta="openworld" Label="开放" Value="@FilterOpenWorld" OnToggle="@OnFilter" />
+    </div>
+</div>
+
+@code {
+    [Parameter] public string Search { get; set; } = "";
+    [Parameter] public bool? FilterReadOnly { get; set; }
+    [Parameter] public bool? FilterDestructive { get; set; }
+    [Parameter] public bool? FilterIdempotent { get; set; }
+    [Parameter] public bool? FilterOpenWorld { get; set; }
+
+    [Parameter] public EventCallback<string> OnSearch { get; set; }
+    [Parameter] public EventCallback<(string Meta, bool? Value)> OnFilter { get; set; }
+}

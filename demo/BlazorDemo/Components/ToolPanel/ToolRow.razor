@@ -1,0 +1,52 @@
+@using BlazorDemo.Models
+
+<div class="ta-tool @(Disabled ? "disabled" : "")" @onclick="() => OnClick.InvokeAsync(Tool)">
+    <span class="@BoxClass">
+        @if (State != EdgeState.Unset || Indirect != EdgeState.Unset)
+        {
+            var inherited = State == EdgeState.Unset;
+            var included = State == EdgeState.Include || (inherited && Indirect == EdgeState.Include);
+            var color = included ? "ok" : "bad";
+
+            <svg class="ta-box-mark @color @(inherited ? "inherited" : "")" viewBox="0 0 12 12" width="10" height="10" aria-hidden="true">
+                @if (included)
+                {
+                    <path d="M2.2 6.4 L4.8 9 L9.8 3.2" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" />
+                }
+                else
+                {
+                    <path d="M3 3 L9 9 M9 3 L3 9" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" />
+                }
+            </svg>
+        }
+    </span>
+
+    <span class="ta-tool-name">@Tool.Name</span>
+</div>
+
+@code {
+    [Parameter] public ToolItem Tool { get; set; } = new();
+    [Parameter] public Config? Config { get; set; }
+    [Parameter] public EdgeState Indirect { get; set; }
+    [Parameter] public EventCallback<ToolItem> OnClick { get; set; }
+
+    private EdgeState State => Config?.StateOf(Tool.Name) ?? EdgeState.Unset;
+
+    private bool Disabled => Config is null || Config.Locked;
+
+    private string BoxClass
+    {
+        get
+        {
+            var cls = "ta-box";
+
+            if (State != EdgeState.Unset) cls += " data";
+            else if (Indirect != EdgeState.Unset) cls += " inherited";
+            else if (Config?.IsBlacklist == true) cls += " black";
+            else if (Config is not null) cls += " white";
+
+            if (Disabled) cls += " off";
+            return cls;
+        }
+    }
+}

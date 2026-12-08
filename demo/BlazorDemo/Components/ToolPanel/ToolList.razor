@@ -1,0 +1,82 @@
+@using BlazorDemo.Models
+
+<div class="ta-tools">
+    @foreach (var group in VisibleTools().GroupBy(t => t.Source))
+    {
+        var key = group.Key;
+        var collapsed = Collapsed.Contains(key);
+        var label = group.First().IsMcp ? $"MCP · {key}" : key;
+
+        <div class="ta-tool-group" @onclick="() => ToggleGroup(key)">
+            <span class="ta-tool-group-name">@(collapsed ? "▸" : "▾") @label</span>
+            <span class="ta-tool-group-count">@group.Count()</span>
+        </div>
+
+        @if (!collapsed)
+        {
+            @foreach (var tool in group)
+            {
+                <ToolRow Tool="@tool"
+                         Config="@Config"
+                         Indirect="@IndirectState(tool)"
+                         OnClick="@OnToolClick" />
+            }
+        }
+    }
+</div>
+
+@code {
+    [Parameter] public List<ToolItem> Tools { get; set; } = new();
+    [Parameter] public List<Group> Groups { get; set; } = new();
+    [Parameter] public Config? Config { get; set; }
+    [Parameter] public string Search { get; set; } = "";
+    [Parameter] public bool? FilterReadOnly { get; set; }
+    [Parameter] public bool? FilterDestructive { get; set; }
+    [Parameter] public bool? FilterIdempotent { get; set; }
+    [Parameter] public bool? FilterOpenWorld { get; set; }
+
+    [Parameter] public EventCallback<ToolItem> OnToolClick { get; set; }
+
+    private readonly HashSet<string> Collapsed = new();
+
+    private void ToggleGroup(string key)
+    {
+        if (!Collapsed.Remove(key)) Collapsed.Add(key);
+    }
+
+    private IEnumerable<ToolItem> VisibleTools()
+    {
+        foreach (var tool in Tools)
+        {
+            if (!string.IsNullOrWhiteSpace(Search) &&
+                tool.Name.IndexOf(Search, StringComparison.OrdinalIgnoreCase) < 0)
+            {
+                continue;
+            }
+
+            if (tool.IsMcp)
+            {
+                if (FilterReadOnly.HasValue && tool.ReadOnly != FilterReadOnly.Value) continue;
+                if (FilterDestructive.HasValue && tool.Destructive != FilterDestructive.Value) continue;
+                if (FilterIdempotent.HasValue && tool.Idempotent != FilterIdempotent.Value) continue;
+                if (FilterOpenWorld.HasValue && tool.OpenWorld != FilterOpenWorld.Value) continue;
+            }
+
+            yield return tool;
+        }
+    }
+
+    private EdgeState IndirectState(ToolItem tool)
+    {
+        if (Config is null) return EdgeState.Unset;
+        foreach (var reference in Config.Refs)
+        {
+            var target = Groups.SelectMany(g => g.Configs).FirstOrDefault(c => c.Key == reference);
+            if (target is null) continue;
+            var state = target.StateOf(tool.Name);
+            if (state != EdgeState.Unset) return state;
+        }
+
+        return EdgeState.Unset;
+    }
+}
