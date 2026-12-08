@@ -1,0 +1,51 @@
+@using BlazorDemo.Models
+
+<ActionBar MultiMode="@MultiMode"
+           CheckedCount="@CheckedKeys.Count"
+           ConfirmText="@ConfirmText"
+           OnNewConfig="@OnNewConfig"
+           OnToggleMulti="@OnToggleMulti"
+           OnDeleteChecked="@OnDeleteChecked"
+           OnConfirmDelete="@OnConfirmDelete"
+           OnCancelDelete="@OnCancelDelete" />
+
+<ConfigList Configs="@Configs"
+            SelectedKey="@SelectedKey"
+            MultiMode="@MultiMode"
+            CheckedKeys="@CheckedKeys"
+            RenamingKey="@RenamingKey"
+            RenameText="@RenameText"
+            OnSelect="@OnSelect"
+            OnToggleChecked="@OnToggleChecked"
+            OnToggleCandidate="@OnToggleCandidate"
+            OnStartRename="@OnStartRename"
+            OnCommitRename="@OnCommitRename"
+            OnCancelRename="@OnCancelRename"
+            OnRenameTextChanged="@OnRenameTextChanged" />
+
+<MessageEditor Value="@Selected?.Message" OnChange="@OnMessageChanged" />
+
+@code {
+    [Parameter] public List<Config> Configs { get; set; } = new();
+    [Parameter] public string? SelectedKey { get; set; }
+    [Parameter] public Config? Selected { get; set; }
+    [Parameter] public bool MultiMode { get; set; }
+    [Parameter] public HashSet<string> CheckedKeys { get; set; } = new();
+    [Parameter] public string? RenamingKey { get; set; }
+    [Parameter] public string RenameText { get; set; } = "";
+    [Parameter] public string? ConfirmText { get; set; }
+
+    [Parameter] public EventCallback<Config> OnSelect { get; set; }
+    [Parameter] public EventCallback OnNewConfig { get; set; }
+    [Parameter] public EventCallback OnToggleMulti { get; set; }
+    [Parameter] public EventCallback<Config> OnToggleChecked { get; set; }
+    [Parameter] public EventCallback OnDeleteChecked { get; set; }
+    [Parameter] public EventCallback OnConfirmDelete { get; set; }
+    [Parameter] public EventCallback OnCancelDelete { get; set; }
+    [Parameter] public EventCallback<Config> OnToggleCandidate { get; set; }
+    [Parameter] public EventCallback<Config> OnStartRename { get; set; }
+    [Parameter] public EventCallback<Config> OnCommitRename { get; set; }
+    [Parameter] public EventCallback OnCancelRename { get; set; }
+    [Parameter] public EventCallback<string> OnRenameTextChanged { get; set; }
+    [Parameter] public EventCallback<string> OnMessageChanged { get; set; }
+}

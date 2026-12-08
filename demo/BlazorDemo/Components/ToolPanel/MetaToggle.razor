@@ -1,0 +1,16 @@
+<button class="ta-meta-btn @(Value.HasValue ? "on" : "")" @onclick="Toggle">
+    @Label @Symbol
+</button>
+
+@code {
+    [Parameter] public string Meta { get; set; } = "";
+    [Parameter] public string Label { get; set; } = "";
+    [Parameter] public bool? Value { get; set; }
+    [Parameter] public EventCallback<(string Meta, bool? Value)> OnToggle { get; set; }
+
+    private string Symbol => Value switch { true => "开", false => "关", _ => "—" };
+
+    private Task Toggle() => OnToggle.InvokeAsync((Meta, Next(Value)));
+
+    private static bool? Next(bool? value) => value switch { null => true, true => false, _ => null };
+}

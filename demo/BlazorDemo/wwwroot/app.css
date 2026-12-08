@@ -1,0 +1,9 @@
+html, body {
+    height: 100%;
+    margin: 0;
+    font-family: "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
+    background: #f4f5f7;
+    color: #1b1f24;
+}
+
+* { box-sizing: border-box; }

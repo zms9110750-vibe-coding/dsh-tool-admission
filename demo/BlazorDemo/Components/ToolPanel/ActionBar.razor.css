@@ -1,0 +1,9 @@
+.ta-bar { display: flex; gap: 8px; margin-bottom: 10px; }
+.ta-btn { height: 30px; padding: 0 12px; border-radius: 7px; border: 1px solid transparent; font: inherit; font-size: 12px; cursor: pointer; }
+.ta-btn.primary { background: #3d5afe; color: #fff; }
+.ta-btn.primary:disabled { background: #c9d2ff; cursor: default; }
+.ta-btn.ghost { background: #fff; border-color: #dfe3ea; color: #1b1f24; }
+.ta-btn.danger { background: #e05a5a; color: #fff; }
+
+.ta-confirm { display: flex; align-items: center; gap: 8px; margin: -4px 0 10px; padding: 8px 10px; border: 1px solid #f0c9c9; background: #fdf3f3; border-radius: 8px; }
+.ta-confirm-text { flex: 1; font-size: 12px; line-height: 1.4; color: #a03434; }

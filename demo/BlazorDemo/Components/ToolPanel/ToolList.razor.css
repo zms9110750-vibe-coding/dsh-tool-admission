@@ -1,0 +1,4 @@
+.ta-tools { flex: 1; overflow: auto; display: flex; flex-direction: column; gap: 4px; }
+.ta-tool-group { display: flex; align-items: center; gap: 8px; margin: 10px 0 4px; padding: 0 8px; font-size: 11px; color: #8a90a0; cursor: pointer; user-select: none; }
+.ta-tool-group-name { flex: 1; }
+.ta-tool-group-count { font-size: 10px; color: #9aa3b2; }

@@ -1,0 +1,64 @@
+@using BlazorDemo.Models
+
+<div class="ta-list">
+    @foreach (var bucket in Buckets(Configs))
+    {
+        var sub = bucket.Key;
+        var collapsed = sub is not null && CollapsedSubs.Contains(sub);
+
+        @if (sub is not null)
+        {
+            <div class="ta-subgroup" @onclick="() => ToggleSub(sub)">
+                <span>@(collapsed ? "▸" : "▾") @sub</span>
+            </div>
+        }
+
+        @if (!collapsed)
+        {
+            @foreach (var config in bucket)
+            {
+                <ConfigRow Config="@config"
+                           Selected="@(SelectedKey == config.Key)"
+                           Nested="@(sub is not null)"
+                           MultiMode="@MultiMode"
+                           Checked="@CheckedKeys.Contains(config.Key)"
+                           Renaming="@(RenamingKey == config.Key)"
+                           RenameText="@RenameText"
+                           OnSelect="@OnSelect"
+                           OnToggleChecked="@OnToggleChecked"
+                           OnToggleCandidate="@OnToggleCandidate"
+                           OnStartRename="@OnStartRename"
+                           OnCommitRename="@OnCommitRename"
+                           OnCancelRename="@OnCancelRename"
+                           OnRenameTextChanged="@OnRenameTextChanged" />
+            }
+        }
+    }
+</div>
+
+@code {
+    [Parameter] public List<Config> Configs { get; set; } = new();
+    [Parameter] public string? SelectedKey { get; set; }
+    [Parameter] public bool MultiMode { get; set; }
+    [Parameter] public HashSet<string> CheckedKeys { get; set; } = new();
+    [Parameter] public string? RenamingKey { get; set; }
+    [Parameter] public string RenameText { get; set; } = "";
+
+    [Parameter] public EventCallback<Config> OnSelect { get; set; }
+    [Parameter] public EventCallback<Config> OnToggleChecked { get; set; }
+    [Parameter] public EventCallback<Config> OnToggleCandidate { get; set; }
+    [Parameter] public EventCallback<Config> OnStartRename { get; set; }
+    [Parameter] public EventCallback<Config> OnCommitRename { get; set; }
+    [Parameter] public EventCallback OnCancelRename { get; set; }
+    [Parameter] public EventCallback<string> OnRenameTextChanged { get; set; }
+
+    private readonly HashSet<string> CollapsedSubs = new();
+
+    private void ToggleSub(string sub)
+    {
+        if (!CollapsedSubs.Remove(sub)) CollapsedSubs.Add(sub);
+    }
+
+    private static IEnumerable<IGrouping<string?, Config>> Buckets(List<Config> configs)
+        => configs.GroupBy(c => c.Name.Contains('/') ? c.Name[..c.Name.IndexOf('/')] : null);
+}
