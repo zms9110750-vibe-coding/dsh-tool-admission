@@ -12,8 +12,11 @@
 # 硬依赖只有一条：storage-domain 的 apply 会把 backend 与 routes 的值当成后端服务名
 # 去 inject（@deepseek-ai/dsh-storage-domain/lib/index.js:464-477），所以 storage-sqlite
 # 行必须存在且能加载；否则 domain 行等不到 storageBackend.sqlite，整个 storageDomain
-# 设施不会挂载。本机 0.2.2-rc.2 未随包提供 @deepseek-ai/dsh-storage-sqlite，
-# 安装前须先确认它能从 profile 解析（这是有意暴露的失败，不做条件化路由）。
+# 设施不会挂载。@deepseek-ai/dsh-storage-sqlite 不随 DSH 发行，行名因此走**本包的子路径**
+# （`dsh-tool-admission/storage-sqlite`）：Loader 用 profile 目录做裸名解析锚点
+# （cordis-plugin-loader/src/config/tree.ts:192，ctx.baseUrl = profile 目录 URL），
+# 于是先解析到本包，再由本包的 exports 转到 lib/host/storage-sqlite.js，最后从本包
+# dependencies 里取到 sqlite 本体。registry 安装与 link 安装都成立。
 #
 # 预设里的技能目录用 baseUrl 解析本包：Loader 的 JavaScript 表达式在 entry 的 Cordis
 # 上下文里求值（cordis-plugin-loader/src/config/utils.ts:5-9 的 with (ctx)），而
@@ -24,7 +27,7 @@
 # 之后，再按真正 import 的 client 包名填写（inject 是包名，不是服务名或行 id）。
 - insert:
     - id: storage-sqlite
-      name: '@deepseek-ai/dsh-storage-sqlite'
+      name: 'dsh-tool-admission/storage-sqlite'
       inject: ['storage']
       config:
         path: !!js dshHomePath('tool-admission', 'admission.db')
