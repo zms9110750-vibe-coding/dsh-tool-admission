@@ -228,10 +228,10 @@ const EDIT_PARAMETERS: Record<string, unknown> = {
     state: {
       type: 'string',
       enum: [...EDGE_STATES],
-      description: 'action=edge 时必填：include=包含，exclude=排除，unset=无关。',
+      description: 'action=edge 时必填：include=包含，exclude=排除，unset=撤回这一条的覆盖、回到基线（基线本来有这条边就还是基线）。',
     },
     ref: { type: 'string', description: 'action=ref 时必填：被引用的配置，写作「组/配置」。' },
-    included: { type: 'boolean', description: 'action=ref 时必填：true=包含，false=无关。' },
+    included: { type: 'boolean', description: 'action=ref 时必填：true=包含，false=撤回你加的那条引用（注册方在基线里给的引用撤不掉）。' },
     mode: {
       type: 'string',
       enum: [...MODES],

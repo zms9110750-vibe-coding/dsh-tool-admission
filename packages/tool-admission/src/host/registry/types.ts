@@ -30,6 +30,9 @@ export type ConfigField = 'edges' | 'refs' | 'mode' | 'prompt' | 'listed'
  * `tool-admission/changed` 的载荷。
  * 订阅方只需要知道"哪条配置变了"就能重画，所以编辑类事件统一成 `config-edited` + `field`，
  * 而不是一个字段一种 kind。
+ *
+ * `locked` 同时承载两种锁：组级只带 `group` + `editable`；配置级带 `group` + `config` +
+ * `sourceLocked`。面板只轮询 revision、不解析 kind，所以两者合一足够。
  */
 export interface RegistryChange {
   readonly kind: RegistryChangeKind
@@ -39,6 +42,8 @@ export interface RegistryChange {
   readonly session?: string
   readonly working?: boolean
   readonly editable?: boolean
+  /** 配置级锁的当前状态；只有配置锁变化的事件带它。 */
+  readonly sourceLocked?: boolean
   readonly field?: ConfigField
   /** 改的是哪条边（工具名）或哪条引用（「组/配置」）。 */
   readonly target?: string
@@ -77,7 +82,7 @@ export interface ConfigEdgeView {
 }
 
 /**
- * 一条配置的生效视图：脏层已盖、锁住时回到基线（由 `dirty.applied` 与 `locked` 说明）。
+ * 一条配置的生效视图：脏层已盖、锁住时回到基线（由 `dirty.applied` 与两个锁字段说明）。
  * 给 `config_view` 工具与面板共用；`edges`/`refs` 只列**显式**条目。
  */
 export interface ConfigView {
@@ -88,8 +93,16 @@ export interface ConfigView {
   /** 规范化后的完整配置名，与 `candidates()` 一致。 */
   readonly display: string
   readonly mode: Mode
-  /** 组的 `editable` 取反：锁住时 view 全是基线值。 */
+  /**
+   * 现在能不能改内容：组被锁或来源锁住任一成立即为真。
+   * 面板的禁用态只读这一个字段，所以老的 UI 不用改也能正确只读。
+   */
   readonly locked: boolean
+  /**
+   * 这条配置是否被它的来源（注册方）锁住。
+   * 只存内存、不落库：进程重启后由注册方在注册载荷里重新声明。
+   */
+  readonly lockedBySource: boolean
   readonly edges: readonly ConfigEdgeView[]
   readonly refs: readonly string[]
   readonly prompt: string
@@ -112,16 +125,19 @@ export interface AdmissionDenial {
 
 /**
  * 脏覆盖的明细。
- * `present` = 库里有脏行；`applied` = 此刻是否真的盖在基线上（锁住时为假）。
+ * `present` = 库里有脏行；`applied` = 此刻是否真的盖在基线上（组锁或来源锁成立时为假）。
  * `refs`/`edges` 列出"哪一条"有覆盖（面板要画到具体行上），与 `applied` 无关——
  * 锁住时覆盖仍在、仍可重置，只是不参与解析。
+ *
+ * 覆盖只记"用户改成了什么"，不记墓碑：把基线边改成「无关」= 删除那条脏行（回到没改过），
+ * 所以正常情况下这里不会出现 `unset` / `included:false`；旧库里遗留的墓碑在读入时被忽略。
  */
 export interface DirtyState {
   readonly present: boolean
   readonly applied: boolean
-  /** 有覆盖的引用目标（含删除墓碑），「组/配置」。 */
+  /** 有覆盖的引用目标（用户后加的引用），「组/配置」。 */
   readonly refs: string[]
-  /** 有覆盖的工具名（含 `unset` 墓碑）。 */
+  /** 有覆盖的工具名（改成 include / exclude 的那些）。 */
   readonly edges: string[]
   readonly mode: boolean
   readonly prompt: boolean
@@ -155,6 +171,12 @@ export interface ConfigDraft {
   readonly refs?: readonly string[]
   /** 拒绝时说的话；空串等于没写。 */
   readonly message?: string
+  /**
+   * 配置级锁：注册方对自己提交的每条配置声明"这条锁不锁"。
+   * 只对已有基线、有脏层的外部配置有意义（用户组声明会被 `invalid` 拒掉）；
+   * 只存内存，重启后要重新声明。锁住时用户不能改内容，但重置与单条撤回照旧可用。
+   */
+  readonly locked?: boolean
 }
 
 export interface AddConfigParams extends ConfigDraft {
@@ -166,7 +188,10 @@ export interface UserConfigDraft extends ConfigDraft {
   readonly listed?: boolean
 }
 
-/** 锁只有组级一项；传 `config` 会被拒（配置级锁是已知缺口，不在本轮）。 */
+/**
+ * 锁的入口只有组级一项（用户/UI 操作）；传 `config` 会被拒。
+ * 配置级锁不是这里设的：它由注册方在 `addConfig` / `provide()` 的载荷里逐条声明，只存内存。
+ */
 export interface LockParams {
   readonly group: string
   readonly editable: boolean
@@ -195,6 +220,11 @@ export interface DirtyStateParams {
   readonly config: string
 }
 
+/**
+ * 改一条边的生效值。
+ * 外部配置写的是覆盖层：`unset` = 「无关」= 没改过 = 删掉那条脏行（回到基线/无数据），
+ * 不是墓碑；用户配置改的是自己的基线（`unset` 就是删掉基线行）。
+ */
 export interface SetEdgeParams {
   readonly group: string
   readonly config: string
@@ -202,6 +232,10 @@ export interface SetEdgeParams {
   readonly state: EdgeState
 }
 
+/**
+ * 改一条引用。外部配置 `included:false` = 删掉那条脏引用（回到没改过），
+ * 所以它撤不掉基线里的引用，只能撤回用户自己加的那条。
+ */
 export interface SetRefParams {
   readonly group: string
   readonly config: string
@@ -230,7 +264,7 @@ export interface ClearRefOverrideParams {
   readonly ref: string
 }
 
-/** 删掉一条工具边的覆盖（含 `unset` 墓碑）；锁不挡，只删这一条。 */
+/** 删掉一条工具边的覆盖（旧库里可能还有 `unset` 墓碑）；锁不挡，只删这一条。 */
 export interface ClearEdgeOverrideParams {
   readonly group: string
   readonly name: string
@@ -262,6 +296,11 @@ export interface ProviderConfig {
   readonly name: string
   readonly edges?: Readonly<Record<string, EdgeState>>
   readonly refs?: readonly string[]
+  /**
+   * 这条配置锁不锁。整组提交是完整快照：**没声明 = 不锁**，
+   * 所以每次提交都会重建该组的锁集合（不再给的旧配置也顺带解锁）。
+   */
+  readonly locked?: boolean
 }
 
 /** `provide()` 同步返回的整组数据。`group` 若给，必须等于注册时的 `name`。 */

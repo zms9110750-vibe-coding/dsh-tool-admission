@@ -20,6 +20,8 @@ export interface ProviderDraft {
   readonly edges: ReadonlyMap<string, EdgeState>
   /** 被引用的配置，全是「组/配置」可读名。 */
   readonly refs: ReadonlySet<string>
+  /** 来源锁：没声明就是 false（整组提交是完整快照）。 */
+  readonly locked: boolean
 }
 
 function asRecord(value: unknown, what: string): Record<string, unknown> {
@@ -58,6 +60,19 @@ function readRefs(raw: unknown, group: string, name: string): Set<string> {
 }
 
 /**
+ * 读配置级锁。
+ * 整组提交是完整快照：字段缺省 = 不锁，所以这里不保留"上次的值"；
+ * 类型只信布尔，别的值一律拒（`locked: 'yes'` 这种真值在 JS 里会静默变锁）。
+ */
+function readLocked(raw: unknown, group: string, name: string): boolean {
+  if (raw === undefined) return false
+  if (typeof raw !== 'boolean') {
+    throw new Error(`provider '${group}' 的配置 '${name}' 的 locked 必须是布尔值`)
+  }
+  return raw
+}
+
+/**
  * 校验 `provide()` 的返回值。
  * @param group - 注册时给的 `name`，同时也是组 id。
  * @param raw - `provide()` 的返回值；类型上已是 `ProviderPayload`，运行时仍当未知数据复查。
@@ -86,6 +101,7 @@ export function validateProviderPayload(group: string, raw: unknown): readonly P
       name,
       edges: readEdges(entry.edges, group, name),
       refs: readRefs(entry.refs, group, name),
+      locked: readLocked(entry.locked, group, name),
     })
   }
   return drafts

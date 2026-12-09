@@ -102,7 +102,7 @@ export interface ToolAdmissionRepository {
   putDirtyEdge(config: string, tool: string, state: EdgeState): Promise<void>
   /** 删一条脏边（面板「回到没改过」）；没有该行时是 no-op。 */
   deleteDirtyEdge(config: string, tool: string): Promise<void>
-  /** 写脏引用；`included` 为假是"用户删掉了基线引用"的墓碑。 */
+  /** 写脏引用；`included` 为假只出现在旧库/夹具里（新语义下"无关"就是没有行）。 */
   putDirtyRef(config: string, ref: string, included: boolean): Promise<void>
   /** 删一条脏引用（含墓碑）；没有该行时是 no-op。 */
   deleteDirtyRef(config: string, ref: string): Promise<void>
@@ -426,7 +426,8 @@ class RepositoryImpl implements ToolAdmissionRepository {
   }
 
   async putDirtyEdge(config: string, tool: string, state: EdgeState): Promise<void> {
-    // 脏表保留 unset 行：它是"用户清掉了基线边"的墓碑，不能当成没写过。
+    // 存储层照写：语义判断在注册表。新写入只会是 include/exclude；
+    // `unset` 只可能来自旧库或测试夹具（读路径会把它当"没改过"）。
     const record: DirtyEdgeRecord = { config, tool, state }
     await this.persistence.put('dirty_edges', edgeKey(config, tool), record)
     this.nested(this.dirtyEdges, config).set(tool, record)

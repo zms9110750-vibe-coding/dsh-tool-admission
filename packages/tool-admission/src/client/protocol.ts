@@ -39,7 +39,10 @@ export interface ConfigView {
   /** 规范化后的完整配置名。 */
   readonly display: string
   readonly mode: Mode
+  /** 现在能不能改：组锁或来源锁任一成立。 */
   readonly locked: boolean
+  /** 被来源锁住的那一维；面板用它写"此配置被来源锁定"。 */
+  readonly lockedBySource: boolean
   readonly edges: readonly ConfigEdgeView[]
   readonly refs: readonly string[]
   readonly prompt: string

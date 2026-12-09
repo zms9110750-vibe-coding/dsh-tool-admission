@@ -25,6 +25,7 @@ import {
 import type { ToolAdmissionService } from '../src/host/plugin.js'
 import { MemoryPersistence, createRepository } from '../src/host/storage/repository.js'
 import type { ToolAdmissionRepository } from '../src/host/storage.js'
+import { MCP_BASELINE_CONFIG, MCP_GROUP, MCP_GROUP_OWNER, mcpToolNames } from '../src/host/mcp-group.js'
 import type { PreExecuteHandler, PreToolDecision, ToolGuardHandler } from '../src/host/intercept.js'
 import { createToolAdmissionApi } from '../src/host/api.js'
 import { Registry } from '../src/host/registry.js'
@@ -60,6 +61,10 @@ interface FakeHost {
   readonly definitionsScopes: unknown[]
   /** `ctx.plugin(module, config)` 收到的挂载请求。 */
   readonly mounted: Array<{ module: unknown; config?: unknown }>
+  /** 换一份 `tools.definitions()` 的返回（模拟 MCP 接入/断开）。 */
+  setTools(next: readonly { name: string; description?: string }[]): void
+  /** 触发一次宿主事件（例如 `tools/change`）；没监听器返回 false。 */
+  fire(event: string): boolean
   /** `ctx.inject` 收到的依赖列表。 */
   deps(): string[][]
   /** 让注入的依赖"到货"，并等装配跑完。 */
@@ -97,6 +102,8 @@ function fakeHost(options: FakeOptions = {}): FakeHost {
   const pending: Array<Promise<unknown>> = []
   const routes: FakeHost['routes'] = []
   const definitionsScopes: unknown[] = []
+  const handlers = new Map<string, (...args: any[]) => unknown>()
+  let tools = options.tools ?? []
   const record: Recorded = { hook: undefined, guard: undefined, service: undefined, tools: [] }
 
   const host = {
@@ -139,8 +146,9 @@ function fakeHost(options: FakeOptions = {}): FakeHost {
         },
       }
     },
-    on(event: string, handler: PreExecuteHandler) {
-      if (event === 'tools/pre-execute') record.hook = handler
+    on(event: string, handler: (...args: any[]) => unknown) {
+      if (event === 'tools/pre-execute') record.hook = handler as unknown as PreExecuteHandler
+      handlers.set(event, handler)
       registrations.push({ label: `on:${event}`, run: () => {} })
       return () => {}
     },
@@ -178,7 +186,7 @@ function fakeHost(options: FakeOptions = {}): FakeHost {
       definitions(scope?: unknown) {
         definitionsScopes.push(scope)
         if (options.toolsThrow === true) throw new Error('工具表不可用')
-        return options.tools ?? []
+        return tools
       },
     },
     emit() {},
@@ -192,6 +200,15 @@ function fakeHost(options: FakeOptions = {}): FakeHost {
     routes,
     definitionsScopes,
     mounted,
+    setTools(next) {
+      tools = next
+    },
+    fire(event) {
+      const handler = handlers.get(event)
+      if (handler === undefined) return false
+      handler()
+      return true
+    },
     deps: () => injected.map((item) => item.deps),
     async activate() {
       // 装配过程中还会再注册注入（http 半端等 `connection`），所以跑到不再新增为止。
@@ -328,7 +345,7 @@ test('装配顺序与卸载逆序：先摘闸、再撤服务、最后关库', as
 
   await fake.unload()
 
-  // 逆序：摘闸（guard + pre-execute）→ 配置工具 → HTTP 路由 → 事件订阅 → 服务 → 关库。
+  // 逆序：摘闸（guard + pre-execute）→ 配置工具 → HTTP 路由 → MCP 组订阅 → 服务 → 关库。
   assert.deepEqual(fake.disposed, [
     'guard',
     'on:tools/pre-execute',
@@ -337,10 +354,44 @@ test('装配顺序与卸载逆序：先摘闸、再撤服务、最后关库', as
     'tool:config_view',
     'tool-admission: http route',
     'on:tool-admission/changed',
+    'on:tools/change',
+    'tool-admission: mcp group',
     'service:toolAdmission',
     'tool-admission: close repository',
   ])
   assert.deepEqual(events, ['close'], '库是在所有东西之后才关的')
+})
+
+test('装配同时装好 MCP 组：没有会话也读全局视图，默认预设已激活且不拦任何工具', async () => {
+  const fake = fakeHost({
+    tools: [{ name: 'bash' }, { name: 'mcp__github-bot__create_issue' }],
+  })
+  await assemble(asHost(fake.host), DEFAULT_CONFIG, {
+    openRepository: async () => createRepository(new MemoryPersistence(), { degraded: false }),
+  })
+
+  const service = fake.record.service!
+  const group = service.listGroups().find((item) => item.id === MCP_GROUP)
+  assert.ok(group, 'MCP 组要随装配一起出现')
+  assert.equal(group.owner, MCP_GROUP_OWNER)
+  assert.equal(group.editable, true)
+
+  const preset = service.listConfigs(MCP_GROUP)[0]!
+  assert.equal(preset.mode, 'blacklist', '默认预设必须黑名单，否则非 MCP 工具全禁')
+  assert.deepEqual(preset.edges, [])
+  assert.deepEqual(preset.refs, [])
+  assert.deepEqual(
+    service.activeConfigs().map((item) => item.config.key),
+    [`${MCP_GROUP}/${MCP_BASELINE_CONFIG}`],
+  )
+
+  // 装配读目录用的是**省略 scope** 的全局视图：没有会话、没有 agents 服务也拿得到 MCP 工具。
+  assert.deepEqual(fake.definitionsScopes, [undefined], 'definitions() 收到的是 undefined scope')
+  // 同一份读取的返回里确实有 mcp__*（这里既没有 session 也没有假 agents 服务）。
+  assert.deepEqual(mcpToolNames(asHost(fake.host)), ['mcp__github-bot__create_issue'])
+  // 面板那条钩子是另一个消费者：没有 session 仍然返回空，不复用全局视图。
+  assert.deepEqual(listToolsOf(asHost(fake.host))(), [])
+  assert.deepEqual(fake.warnings, [])
 })
 
 // ── 3. Checker 的 Connect ────────────────────────────────────────────────

@@ -61,8 +61,9 @@ const refRecordSchema = z.object({
 
 /**
  * 脏边：用户改过的条目。
- * 与基线不同，`unset` 在这里是合法行：它是"用户把基线边清掉了"的墓碑，
- * 没有这块墓碑就无法用脏数据覆盖一条基线边。
+ * `unset` 是**历史遗留**：旧版本拿它当"我要它无关，不管基线"的墓碑。
+ * 现在「无关 = 没改过」，注册表只写 include/exclude，读入时把 `unset` 行当没改过并择机清理。
+ * 这里保留三态是为了旧库能照常打开（不改域版本），不是鼓励写入。
  */
 const dirtyEdgeRecordSchema = z.object({
   config: z.string(),
@@ -71,8 +72,8 @@ const dirtyEdgeRecordSchema = z.object({
 })
 
 /**
- * 脏引用：`included` 为假的行同样是墓碑，表示用户删掉了一条基线引用；
- * 只存"包含"的脏引用就表达不出删除。
+ * 脏引用：`included` 为假的行同样是历史遗留的墓碑（旧版本用它表达"删掉一条基线引用"）；
+ * 新语义下它等于"没改过"，读入时忽略并择机清理。字段保留是为了旧库兼容。
  */
 const dirtyRefRecordSchema = z.object({
   config: z.string(),

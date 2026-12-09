@@ -16,6 +16,10 @@
  * 2. `Registry.open` 的 `ready` 必须在挂拦截之前等到：`ready` 失败是存储写失败，
  *    不能让一个"还没初始化完"的注册表对外表态；失败了换内存再来一次，别升级成"工具全开"。
  * 3. 注册顺序就是卸载的逆序（cordis 的 disposer 逆序执行）：先摘闸、再撤服务、最后关库。
+ *    加工顺序：MCP 组排在服务之后、路由之前，于是卸载时它先于服务被撤。
+ * 4. **MCP 组读的是根层全局视图（`tools.definitions()`，无参），不是某个会话的 agent。**
+ *    MCP 工具注册在 root 层，所以没有会话、没有 agent 也拿得到；等第一个 agent 既可能等不到，
+ *    又会把某个预设的视角错当成"全部 MCP"。细节与"默认预设必须黑名单"那条见 `./mcp-group.js`。
  */
 
 import { homedir } from 'node:os'
@@ -53,6 +57,7 @@ import { registerEditTools } from './edit/tools.js'
 import { isEditingSession } from './edit/marks.js'
 import { installToolAdmissionHttp } from './http.js'
 import type { ToolInfo } from './api.js'
+import { installMcpGroup, mcpServerOf } from './mcp-group.js'
 
 /** 服务名。外部 mod 用 `ctx.inject(['toolAdmission'], ...)`，面板经 http-api 走同一份面。 */
 export const SERVICE = 'toolAdmission'
@@ -530,6 +535,10 @@ export async function assemble(
   // ── 注册顺序 = 卸载的逆序：关库（最后跑）→ 服务 → 配置工具 → 拦截（最先摘）──
   ctx.effect(() => () => closeQuietly(repository), 'tool-admission: close repository')
   ctx.provide(SERVICE, serviceOf(registry, degraded))
+  // MCP 组：一条外部组 + 一条默认预设，成员随工具表走。排在服务之后、路由之前，
+  // 卸载时它先于服务被撤（订阅没了才不会在收尾阶段往注册表里写）。
+  // 它内部不抛任何异常；组件建不起来只是少一个组，准入本身照旧。
+  await installMcpGroup(ctx, registry)
   // HTTP 路由只能装一次（exact path 重复注册会抛），所以装配只在这里装；
   // `./host`（编辑预设半端）不碰它。路由内部的 effect 挂在本次装配的 fiber 上，自动卸载。
   ctx.effect(() => {
@@ -585,17 +594,10 @@ export function checkerOf(
 }
 
 /**
- * MCP 来源解析（目录接口 v0.1-0）：`mcp__<server>__<tool>`，取第一个 `mcp__` 之后、
- * 下一个 `__` 之前那段。前缀不合、中间那段为空一律当"没有来源"——不报错、不归组。
+ * MCP 来源解析由 `./mcp-group.js` 实现，这里只转出：解析规则只允许有一份
+ * （面板靠它分组、MCP 组靠它取成员）。
  */
-export function mcpServerOf(name: string): string | undefined {
-  const PREFIX = 'mcp__'
-  if (!name.startsWith(PREFIX)) return undefined
-  const rest = name.slice(PREFIX.length)
-  const end = rest.indexOf('__')
-  if (end <= 0) return undefined
-  return rest.slice(0, end)
-}
+export { mcpServerOf }
 
 /**
  * `listTools` 钩子的实现：按**会话的 agent 作用域**取"可见工具"，交成面板要的 `ToolInfo[]`。

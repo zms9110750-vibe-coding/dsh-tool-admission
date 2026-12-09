@@ -435,7 +435,7 @@ test('写：setListed / renameConfig / removeConfig 回同一条快照', async (
 test('写：clearRefOverride 删一条引用覆盖，锁住也能删', async () => {
   const registry = await newRegistry()
   const board = await registry.registerGroup({ id: 'board' })
-  await board.addConfig({ name: '只读', refs: ['user/目标'] })
+  await board.addConfig({ name: '只读' })
   const api = apiOf(registry)
 
   const toggled = await writeSnapshot(await api(post({
@@ -443,9 +443,9 @@ test('写：clearRefOverride 删一条引用覆盖，锁住也能删', async () 
     group: 'board',
     name: '只读',
     ref: 'user/目标',
-    included: false,
+    included: true,
   })))
-  assert.deepEqual(configIn(toggled, 'board/只读').refs, [])
+  assert.deepEqual(configIn(toggled, 'board/只读').refs, ['user/目标'])
   assert.deepEqual(configIn(toggled, 'board/只读').dirty.refs, ['user/目标'])
 
   await registry.lock({ group: 'board', editable: false })
@@ -457,7 +457,7 @@ test('写：clearRefOverride 删一条引用覆盖，锁住也能删', async () 
   }))
   assert.equal(cleared.status, 200)
   const snapshot = await writeSnapshot(cleared)
-  assert.deepEqual(configIn(snapshot, 'board/只读').refs, ['user/目标'])
+  assert.deepEqual(configIn(snapshot, 'board/只读').refs, [])
   assert.deepEqual(configIn(snapshot, 'board/只读').dirty.refs, [])
 })
 
@@ -472,9 +472,9 @@ test('写：clearEdgeOverride 删一条工具边覆盖', async () => {
     group: 'board',
     name: '严格',
     tool: 'shell',
-    state: 'unset',
+    state: 'include',
   })))
-  assert.deepEqual(configIn(toggled, 'board/严格').edges, [])
+  assert.deepEqual(configIn(toggled, 'board/严格').edges, [{ tool: 'shell', state: 'include' }])
   assert.deepEqual(configIn(toggled, 'board/严格').dirty.edges, ['shell'])
 
   const cleared = await writeSnapshot(await api(post({
@@ -492,6 +492,24 @@ test('写：锁住的组改内容 → 409 locked', async () => {
   const board = await registry.registerGroup({ id: 'board' })
   await board.addConfig({ name: '只读' })
   await registry.lock({ group: 'board', editable: false })
+
+  const response = await apiOf(registry)(post({
+    op: 'setEdge',
+    group: 'board',
+    name: '只读',
+    tool: 'shell',
+    state: 'exclude',
+  }))
+  assert.equal(response.status, 409)
+  const error = await errorOf(response)
+  assert.equal(error.code, 'locked')
+  assert.equal(error.group, 'board')
+})
+
+test('写：来源锁住的配置改内容 → 409 locked', async () => {
+  const registry = await newRegistry()
+  const board = await registry.registerGroup({ id: 'board' })
+  await board.addConfig({ name: '只读', locked: true })
 
   const response = await apiOf(registry)(post({
     op: 'setEdge',
@@ -626,6 +644,7 @@ test('install：注册精确路由、revision 随事件递增、disposer 生效'
     display: '引用',
     mode: 'whitelist',
     locked: false,
+    lockedBySource: false,
     edges: [],
     refs: ['board/目标'],
     prompt: '',

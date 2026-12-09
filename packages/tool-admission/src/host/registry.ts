@@ -10,6 +10,16 @@
  * 脏数据的覆盖层只有一层：外部配置被用户改过的条目写 `dirty_edges` / `dirty_refs` /
  * `dirty_configs`，锁住时这些行仍在库里但不参与解析——锁的是"现在请用我的定义"，
  * 不是"删掉你以前改的"（注册与权限 v0.1-1）。
+ *
+ * 两类锁：
+ * - 组级锁由用户/面板操作（`lock({group, editable})`），落在 `groups.editable`。
+ * - 配置级锁由注册方在注册载荷里逐条声明（`locked`），**只存内存**（`sourceLocks`），
+ *   进程重启后由注册方重新声明。两者任一成立即"不能改内容"，重置/单条撤回不受影响。
+ *
+ * 「无关」= 没改过：外部配置把某条边/引用设成"无关"就是删掉那条脏行、回到基线
+ * （基线有就还是基线，基线没有就真的没有数据），不再写 `unset` / `included:false` 墓碑。
+ * 代价是"基线有边、用户想强制无关"无法表达——这是产品裁决，不是缺漏。
+ * 面板的三态循环因此对基线边退化成两态（第三次点击落回基线值），这是接受的观感。
  */
 
 import type { ConfigNode, EdgeState, Mode } from '../shared/types.js'
@@ -81,6 +91,16 @@ interface ResolvedConfig {
   readonly prompt: string
 }
 
+/** 一条旧库墓碑（读入时已当"没改过"，这里只记着待删的存储键）。 */
+interface StaleTombstones {
+  /** 配置的存储键（U+001F 复合键）。 */
+  readonly config: string
+  /** `dirty_edges` 里 `state==='unset'` 的工具名。 */
+  readonly edges: readonly string[]
+  /** `dirty_refs` 里 `included===false` 的被引用存储键。 */
+  readonly refs: readonly string[]
+}
+
 /** 字符串排序：不用 localeCompare，避免不同机器给出不同顺序。 */
 function byText(a: string, b: string): number {
   if (a < b) return -1
@@ -102,6 +122,17 @@ export class Registry {
   private readonly dirtyEdges = new Map<string, Map<string, EdgeState>>()
   private readonly dirtyRefs = new Map<string, Map<string, boolean>>()
   private readonly dirtyConfigs = new Map<string, DirtyConfigRecord>()
+  /**
+   * 配置级锁：可读名集合。**刻意不落库**——它是注册方每次提交时对"这条锁不锁"的声明，
+   * 天然是内存态，重启后要重新声明。
+   *
+   * 放独立一行而不是塞进 `ConfigRecord`：`putConfig` 会把整条 record 原样写进 `configs`
+   * 表（存储域的 put 不做 schema 校验），塞进 record 就等于埋一个"哪天顺手写盘"的坑。
+   * `reload()` 只清存储派生的索引，不动这张表。
+   */
+  private readonly sourceLocks = new Set<string>()
+  /** 旧库里遗留的墓碑行（`unset` 脏边 / 删除脏引用），`ready` 里尽力清掉。 */
+  private readonly staleTombstones: StaleTombstones[] = []
   /** 组 → 默认激活的可读名。 */
   private readonly groupStates = new Map<string, string>()
   /** 会话 → 组 → 激活的可读名。 */
@@ -128,7 +159,10 @@ export class Registry {
     this.repository = repository
     this.ctx = ctx
     this.load()
-    this.ready = this.enqueue(() => this.ensureUserGroupNow())
+    this.ready = this.enqueue(async () => {
+      await this.ensureUserGroupNow()
+      await this.cleanupTombstonesNow()
+    })
     // 没 await ready 的调用方不该在存储写失败时看到 unhandled rejection；
     // 需要错误的人仍然能从 ready 上拿到。
     void this.ready.catch(() => {})
@@ -180,6 +214,9 @@ export class Registry {
    * 和 `evaluate` 共用 `resolve` / `compute` 这同一份合并逻辑——视图若另算一套，
    * 迟早会出现"面板显示包含、判定却排除"。`group` 不存在时返回空数组：
    * 面板在组被删/切换的竞态里不该抛。
+   *
+   * `locked` 是"现在能不能改"的合并位（组锁或来源锁），`lockedBySource` 单独标出
+   * 来源锁，让面板能写"此配置被来源锁定"。
    */
   listConfigs(group?: string): readonly ConfigView[] {
     if (group !== undefined && !this.groups.has(group)) return []
@@ -199,13 +236,15 @@ export class Registry {
       }
       edges.sort((a, b) => byText(a.tool, b.tool))
 
+      const lockedBySource = this.isSourceLocked(key)
       out.push({
         key,
         group: record.group,
         name: record.name,
         display: record.name,
         mode: resolved.mode,
-        locked: !this.isEditable(record.group),
+        locked: lockedBySource || !this.isEditable(record.group),
+        lockedBySource,
         edges,
         refs: [...resolved.node.refs].sort(byText),
         prompt: resolved.prompt,
@@ -229,7 +268,11 @@ export class Registry {
       return { present: false, applied: false, refs: [], edges: [], mode: false, prompt: false }
     }
     const present = this.hasDirty(key)
-    const applied = present && record.source !== 'user' && this.isEditable(params.group)
+    const applied =
+      present &&
+      record.source !== 'user' &&
+      this.isEditable(params.group) &&
+      !this.isSourceLocked(key)
     const patch = this.dirtyConfigs.get(key)
     return {
       present,
@@ -352,15 +395,20 @@ export class Registry {
   }
 
   /**
-   * 注册方建配置：只写基线，不接受候选。同名已存在时保留原样，返回 `created:false`。
+   * 注册方建配置：只写基线，不接受候选。同名已存在时内容保留原样，返回 `created:false`。
    * 面板"新建后立刻进入改名"需要 key，也要区分新建与命中已有。
+   *
+   * `locked` 是"声明即事实"：命中已有配置时不动内容，但以本次声明重置来源锁
+   * （注册方每次提交都在说"这条锁不锁"）。
    */
   async addConfig(params: AddConfigParams): Promise<AddConfigResult> {
     return this.createConfig({ ...params, listed: false })
   }
 
   /**
-   * 锁只有组级一项；传了 `config` 直接拒（配置级锁是已知缺口）。用户组不能锁。
+   * 锁只有组级一项（用户/面板入口）；传了 `config` 直接拒。
+   * 配置级锁不在这里：它只能由注册方在 `addConfig` / `provide()` 里声明，且只存内存。
+   * 用户组不能锁。
    *
    * 锁会让脏数据失效、露出基线图，因此它确实可能改变"实际生效"的图；
    * 但这是注册方的行为而不是内容编辑，故意不参与坏图检查——否则连锁都锁不上。
@@ -371,7 +419,7 @@ export class Registry {
 
   private async lockNow(params: LockParams): Promise<void> {
     if ('config' in params) {
-      throw new RegistryError('invalid', '锁只支持组级，不接受 config', { field: 'config', group: params.group })
+      throw new RegistryError('invalid', '锁只支持组级，不接受 config；配置级锁由注册方在注册载荷里声明', { field: 'config', group: params.group })
     }
     const group = this.requireGroup(params.group)
     if (group.id === USER_GROUP) {
@@ -476,12 +524,7 @@ export class Registry {
     const { key, record } = this.requireConfig(params.group, params.name)
     if (record.source === 'user') return
     const target = parseReference(params.ref)
-    if (!(this.dirtyRefs.get(key)?.has(target) ?? false)) return
-
-    await this.repository.deleteDirtyRef(storageKeyOf(key), storageKeyOf(target))
-    const refs = this.dirtyRefs.get(key)
-    refs?.delete(target)
-    if (refs !== undefined && refs.size === 0) this.dirtyRefs.delete(key)
+    if (!(await this.revertRef(key, target))) return
     this.invalidate()
     this.changed({
       kind: 'config-edited',
@@ -493,9 +536,9 @@ export class Registry {
   }
 
   /**
-   * 删掉**一条工具边**的脏覆盖（含 `unset` 墓碑），回到基线。锁不挡。
-   * 墓碑和「无关」不是一回事：墓碑是"我要它无关，不管基线"，所以必须能单条撤回，
-   * 否则用户只能整条配置重置。
+   * 删掉**一条工具边**的脏覆盖，回到基线。锁不挡。
+   * 旧库里可能还有 `unset` 墓碑行，这也是唯一能单条撤掉它们的地方；
+   * 新写入不再产生墓碑（见 `setEdgeNow`）。
    */
   async clearEdgeOverride(params: ClearEdgeOverrideParams): Promise<void> {
     return this.enqueue(() => this.clearEdgeOverrideNow(params))
@@ -505,12 +548,7 @@ export class Registry {
     const { key, record } = this.requireConfig(params.group, params.name)
     if (record.source === 'user') return
     assertToolName(params.tool)
-    if (!(this.dirtyEdges.get(key)?.has(params.tool) ?? false)) return
-
-    await this.repository.deleteDirtyEdge(storageKeyOf(key), params.tool)
-    const edges = this.dirtyEdges.get(key)
-    edges?.delete(params.tool)
-    if (edges !== undefined && edges.size === 0) this.dirtyEdges.delete(key)
+    if (!(await this.revertEdge(key, params.tool))) return
     this.invalidate()
     this.changed({
       kind: 'config-edited',
@@ -521,10 +559,42 @@ export class Registry {
     })
   }
 
+  // ── 内部：撤回一条覆盖（reset 的单条版） ──────────────────────────────
+
   /**
-   * 改一条工具边的实际生效值：外部配置写脏（含 `unset` 墓碑），用户配置写自身。
-   * 锁住的组一律拒绝——锁只挡内容编辑，不挡激活/重置/在工作开关。
+   * 撤回一条工具边的覆盖：删脏行 + 清内存索引。
+   * 返回是否真的删了（没有脏行就是 no-op，调用方据此决定要不要发事件）。
+   * 撤回不是编辑，所以**不做坏图试算**：它可能把基线里本来就不好的图放回来，
+   * 这与 `resetConfig` 的既有裁决一致（会议：重置不解环）。
+   */
+  private async revertEdge(key: string, tool: string): Promise<boolean> {
+    if (!(this.dirtyEdges.get(key)?.has(tool) ?? false)) return false
+    await this.repository.deleteDirtyEdge(storageKeyOf(key), tool)
+    const edges = this.dirtyEdges.get(key)
+    edges?.delete(tool)
+    if (edges !== undefined && edges.size === 0) this.dirtyEdges.delete(key)
+    return true
+  }
+
+  /** 撤回一条引用覆盖；理由与 {@link revertEdge} 相同。 */
+  private async revertRef(key: string, target: string): Promise<boolean> {
+    if (!(this.dirtyRefs.get(key)?.has(target) ?? false)) return false
+    await this.repository.deleteDirtyRef(storageKeyOf(key), storageKeyOf(target))
+    const refs = this.dirtyRefs.get(key)
+    refs?.delete(target)
+    if (refs !== undefined && refs.size === 0) this.dirtyRefs.delete(key)
+    return true
+  }
+
+  /**
+   * 改一条工具边的实际生效值：外部配置写覆盖层，用户配置写自身。
+   * 锁住（组锁或来源锁）一律拒绝——锁只挡内容编辑，不挡激活/重置/单条撤回。
    * 写之前先过坏图试算：引入新的成环/同层冲突就整次拒绝。
+   *
+   * 外部配置的 `unset` 是「无关 = 没改过」：删掉那条脏行，回到基线/无数据，
+   * 不是写一块"我要它无关，不管基线"的墓碑。
+   * 副作用（已确认接受）：基线有 include/exclude 的边再也无法被抹成无关；
+   * 面板的三态循环对这类边退化成两态（第三次点击落回基线值）。
    */
   async setEdge(params: SetEdgeParams): Promise<void> {
     return this.enqueue(() => this.setEdgeNow(params))
@@ -532,7 +602,7 @@ export class Registry {
 
   private async setEdgeNow(params: SetEdgeParams): Promise<void> {
     const { key, record } = this.requireConfig(params.group, params.config)
-    this.requireEditable(params.group)
+    this.requireContentEditable(record)
     assertToolName(params.tool)
     assertEdgeState(params.state)
 
@@ -543,9 +613,13 @@ export class Registry {
       this.assertGraphIntact(this.projectEdge(key, params.tool, params.state), [key])
       await this.repository.putEdge(storage, params.tool, params.state)
       this.applyBaselineEdge(key, params.tool, params.state)
+    } else if (params.state === 'unset') {
+      // 没有脏行 = 没改过：这条命令是 no-op，不发事件。
+      if (!(await this.revertEdge(key, params.tool))) return
     } else {
       const current = this.dirtyEdges.get(key)?.get(params.tool)
-      // 覆盖只看存没存过：没有脏行时即使值等于基线也要落一行，否则脏标记永远出不来。
+      // 覆盖只看存没存过：没有脏行时即使值等于基线也要落一行，
+      // 否则"用户显式写了一个和基线一样的值"会被静默吞掉，单条撤回也没有可达状态。
       if (current === params.state) return
       this.assertGraphIntact(this.projectEdge(key, params.tool, params.state), [key])
       await this.repository.putDirtyEdge(storage, params.tool, params.state)
@@ -562,8 +636,10 @@ export class Registry {
   }
 
   /**
-   * 改一条引用；外部配置写脏墓碑，用户配置直接增删基线引用。
-   * 引用是唯一能造出环的编辑，所以写之前必须过坏图试算。
+   * 改一条引用；用户配置直接增删基线引用，外部配置写覆盖层。
+   * 引用是唯一能造出环的编辑，所以 `included:true` 必须先过坏图试算；
+   * `included:false` 对覆盖来说是撤回（删脏行），与 `resetConfig` 同理不试算——
+   * 它也可能把基线里被撤回掉的环放回来，这是会议接受的语义。
    */
   async setRef(params: SetRefParams): Promise<void> {
     return this.enqueue(() => this.setRefNow(params))
@@ -571,7 +647,7 @@ export class Registry {
 
   private async setRefNow(params: SetRefParams): Promise<void> {
     const { key, record } = this.requireConfig(params.group, params.config)
-    this.requireEditable(params.group)
+    this.requireContentEditable(record)
     const target = parseReference(params.ref)
     const storage = storageKeyOf(key)
 
@@ -588,12 +664,16 @@ export class Registry {
         refs?.delete(target)
         if (refs !== undefined && refs.size === 0) this.baselineRefs.delete(key)
       }
+    } else if (!params.included) {
+      // 「无关」= 没改过：撤掉用户自己加的那条引用。基线引用撤不掉——
+      // 它不是"改过"，要抹掉它只能改注册方给的数据（产品裁决）。
+      if (!(await this.revertRef(key, target))) return
     } else {
       const current = this.dirtyRefs.get(key)?.get(target)
-      if (current === params.included) return
-      this.assertGraphIntact(this.projectRef(key, target, params.included), [key])
-      await this.repository.putDirtyRef(storage, storageKeyOf(target), params.included)
-      this.nested(this.dirtyRefs, key).set(target, params.included)
+      if (current === true) return
+      this.assertGraphIntact(this.projectRef(key, target, true), [key])
+      await this.repository.putDirtyRef(storage, storageKeyOf(target), true)
+      this.nested(this.dirtyRefs, key).set(target, true)
     }
     this.invalidate()
     this.changed({
@@ -617,7 +697,7 @@ export class Registry {
 
   private async setModeNow(params: SetModeParams): Promise<void> {
     const { key, record } = this.requireConfig(params.group, params.config)
-    this.requireEditable(params.group)
+    this.requireContentEditable(record)
     assertMode(params.mode)
     const storage = storageKeyOf(key)
 
@@ -648,7 +728,7 @@ export class Registry {
 
   private async setPromptNow(params: SetPromptParams): Promise<void> {
     const { key, record } = this.requireConfig(params.group, params.config)
-    this.requireEditable(params.group)
+    this.requireContentEditable(record)
     const storage = storageKeyOf(key)
 
     if (record.source === 'user') {
@@ -784,6 +864,10 @@ export class Registry {
     // 4. 最后删旧；此时已无反向引用与激活指向它，级联只剩自己的行。
     await this.repository.deleteConfig(params.group, record.name)
 
+    // 来源锁只存在内存里，`reload()` 不会带它走，改名时跟着搬。
+    // （改名只允许用户配置，而用户配置不能声明锁；这条是防御性写法。）
+    if (this.sourceLocks.delete(key)) this.sourceLocks.add(newKey)
+
     // 一切落库成功后才让内存与库对齐。
     this.reload()
     this.changed({ kind: 'config-renamed', group: params.group, config: key, target: newKey })
@@ -809,6 +893,8 @@ export class Registry {
     }
 
     await this.repository.deleteConfig(params.group, record.name)
+    // 来源锁在内存里，级联删除管不到它（删的只是用户配置，这里是防御性清理）。
+    this.sourceLocks.delete(key)
     this.reload()
     this.changed({ kind: 'config-removed', group: params.group, config: key })
   }
@@ -817,6 +903,8 @@ export class Registry {
    * 动态来源整组提交：`provide` 同步调用，名字全校验通过后才写，按 `(组, 配置名)` 对基线合并。
    * 单个配置的 edges / refs 是完整替换（没提到的就是「无关」）；payload 没有 `mode`，
    * 已有配置保留原模式、新配置用白名单。脏数据一行不碰。
+   *
+   * 来源锁也随这份快照重建：没声明 `locked` 的配置一律解锁（含 provider 不再给的旧配置）。
    *
    * 整组算影子、整组校验；任何一条配置会引入坏图就整组拒收。
    * 落库分条走，但内存改动攒到最后一次性提交——读者不该看到半组。
@@ -856,12 +944,45 @@ export class Registry {
     }
     for (const commit of commits) commit()
 
+    // 来源锁随整组快照重建：先清后置。没声明 = 不锁，所以 provider 不再给的旧配置
+    // （它们仍留在库里）也顺带解锁——provider 已经不再替它们说话了。
+    const declared = new Set<string>()
+    for (const draft of drafts) {
+      if (draft.locked) declared.add(readableName(registration.name, draft.name))
+    }
+    const lockChanges = this.rebuildSourceLocks(registration.name, declared)
+
     this.invalidate()
+    for (const key of lockChanges) {
+      this.changed({
+        kind: 'locked',
+        group: registration.name,
+        config: key,
+        sourceLocked: declared.has(key),
+      })
+    }
     this.changed({
       kind: 'provider-registered',
       group: registration.name,
       count: drafts.length,
     })
+  }
+
+  /**
+   * 重建某个组的来源锁，返回真正变化的配置。
+   * 快照语义：组内所有配置里，只有 `declared` 里的那些锁住，其余一律解锁。
+   */
+  private rebuildSourceLocks(group: string, declared: ReadonlySet<string>): string[] {
+    const changed: string[] = []
+    for (const [key, record] of this.configs) {
+      if (record.group !== group) continue
+      const want = declared.has(key)
+      if (this.sourceLocks.has(key) === want) continue
+      if (want) this.sourceLocks.add(key)
+      else this.sourceLocks.delete(key)
+      changed.push(key)
+    }
+    return changed.sort(byText)
   }
 
   /** 用户组句柄：只有这里能设候选（`listed`）。组由构造流程补建。 */
@@ -877,6 +998,8 @@ export class Registry {
           edges: draft.edges,
           refs: draft.refs,
           message: draft.message,
+          // 用户组不能声明来源锁，交给 createConfig 统一拒（`invalid`）。
+          locked: draft.locked,
           listed: draft.listed ?? false,
         })
       },
@@ -889,6 +1012,8 @@ export class Registry {
   // ── 内部：装配 ────────────────────────────────────────────────────────
 
   private load(): void {
+    // 旧墓碑只在启动时收集一次；`reload()` 会重跑本方法，先清掉避免重复堆积。
+    this.staleTombstones.length = 0
     for (const group of this.repository.listGroups()) this.groups.set(group.id, group)
 
     for (const record of this.repository.listConfigs()) {
@@ -911,18 +1036,35 @@ export class Registry {
       if (refs.size > 0) this.baselineRefs.set(key, refs)
 
       const dirty = this.repository.listDirty(storage)
+      // 旧库里的墓碑（`state:'unset'` 的脏边、`included:false` 的脏引用）在新语义下
+      // 没有含义了——「无关」= 没改过。这里当"没改过"忽略，并记下待删的键交给 `ready`。
+      const staleTools: string[] = []
+      const staleRefs: string[] = []
       if (dirty.edges.length > 0) {
         const byTool = new Map<string, EdgeState>()
-        for (const edge of dirty.edges) byTool.set(edge.tool, edge.state)
-        this.dirtyEdges.set(key, byTool)
+        for (const edge of dirty.edges) {
+          if (edge.state === 'unset') {
+            staleTools.push(edge.tool)
+            continue
+          }
+          byTool.set(edge.tool, edge.state)
+        }
+        if (byTool.size > 0) this.dirtyEdges.set(key, byTool)
       }
       if (dirty.refs.length > 0) {
         const byRef = new Map<string, boolean>()
         for (const row of dirty.refs) {
+          if (!row.included) {
+            staleRefs.push(row.ref)
+            continue
+          }
           const readable = fromStorageKey(row.ref)
           if (readable !== undefined) byRef.set(readable, row.included)
         }
         if (byRef.size > 0) this.dirtyRefs.set(key, byRef)
+      }
+      if (staleTools.length > 0 || staleRefs.length > 0) {
+        this.staleTombstones.push({ config: storage, edges: staleTools, refs: staleRefs })
       }
 
       const patch = this.repository.getDirtyConfig(storage)
@@ -955,6 +1097,30 @@ export class Registry {
     this.groups.set(USER_GROUP, record)
   }
 
+  /**
+   * 清掉旧库墓碑（尽力而为，只在启动时跑一次）。
+   * 这些行读入时已当"没改过"，留着只是占地方；清不掉也不该让插件起不来——
+   * 读路径不依赖它们，所以失败就吞掉，下次启动再试。
+   */
+  private async cleanupTombstonesNow(): Promise<void> {
+    for (const entry of this.staleTombstones) {
+      for (const tool of entry.edges) {
+        try {
+          await this.repository.deleteDirtyEdge(entry.config, tool)
+        } catch {
+          // 尽力而为：删不掉就留着，反正读路径已经忽略它们。
+        }
+      }
+      for (const ref of entry.refs) {
+        try {
+          await this.repository.deleteDirtyRef(entry.config, ref)
+        } catch {
+          // 同上。
+        }
+      }
+    }
+  }
+
   /** 懒建求值图；写成功后整体作废，避免"锁了但图没重算"这种不一致。 */
   private graph(): ReadonlyMap<string, ConfigNode> {
     if (this.tableCache !== undefined) return this.tableCache
@@ -980,11 +1146,13 @@ export class Registry {
 
   /**
    * 把基线 + 脏覆盖层合成生效值。
-   * 只有"外部配置且组未锁"才盖脏层；用户配置的改动本来就写在基线上，没有覆盖层。
+   * 只有"外部配置、组未锁、也没被来源锁住"才盖脏层；用户配置的改动本来就写在基线上，
+   * 没有覆盖层。两种锁都不挡"脏行存在"，只是不参与解析（重置仍然能清）。
    */
   private compute(record: ConfigRecord): ResolvedConfig {
     const key = readableName(record.group, record.name)
-    const applyDirty = record.source !== 'user' && this.isEditable(record.group)
+    const applyDirty =
+      record.source !== 'user' && this.isEditable(record.group) && !this.isSourceLocked(key)
 
     const edges = new Map<string, EdgeState>(this.baselineEdges.get(key) ?? [])
     const refs = new Set<string>(this.baselineRefs.get(key) ?? [])
@@ -1026,8 +1194,28 @@ export class Registry {
     this.requireGroup(params.group)
     const name = normalizeNameOrThrow(params.name)
     const key = readableName(params.group, name)
-    // 同级同名已存在：保留原样、成功返回，不覆盖注册方或前一次的定义（注册与权限 v0.1-1）。
-    if (this.configs.has(key)) return { created: false, key }
+    // 用户组没有基线/脏层两层结构，来源锁在那里没有意义（也等不到重新声明），直接拒。
+    if (params.locked === true && this.sourceOf(params.group) === 'user') {
+      throw new RegistryError('invalid', `用户配置不能声明来源锁：${key}`, {
+        field: 'locked',
+        group: params.group,
+        name,
+      })
+    }
+    const existing = this.configs.get(key)
+    // 同级同名已存在：内容保留原样，不覆盖注册方或前一次的定义（注册与权限 v0.1-1）；
+    // 但锁声明"声明即事实"——注册方每次提交都在说这条锁不锁。
+    if (existing !== undefined) {
+      if (params.locked !== undefined && this.declareSourceLock(existing, params.locked)) {
+        this.changed({
+          kind: 'locked',
+          group: params.group,
+          config: key,
+          sourceLocked: params.locked,
+        })
+      }
+      return { created: false, key }
+    }
 
     const mode = params.mode ?? 'whitelist'
     assertMode(mode)
@@ -1060,6 +1248,8 @@ export class Registry {
     this.configs.set(key, record)
     if (edges.size > 0) this.baselineEdges.set(key, edges)
     if (refs.size > 0) this.baselineRefs.set(key, refs)
+    // 新配置自带 `config-added`，面板重拉快照就能看到 `lockedBySource`，不用再发一条锁事件。
+    if (params.locked === true) this.sourceLocks.add(key)
     this.invalidate()
     this.changed({ kind: 'config-added', group: params.group, config: key })
     return { created: true, key }
@@ -1073,10 +1263,13 @@ export class Registry {
       return { key, mode: 'whitelist', edges: new Map(draft.edges), refs: [...draft.refs] }
     }
 
-    const resolved = this.resolve(key)
-    const applyDirty = record.source !== 'user' && this.isEditable(group)
+    // 脏层是否生效要按**这次提交之后**的锁算：这条声明 locked 的配置，注册完成后
+    // 脏层就不盖了，影子图必须同口径，否则会按"改过的图"误判好坏。
+    const applyDirty =
+      record.source !== 'user' && this.isEditable(group) && !draft.locked
     const edges = new Map(draft.edges)
     const refs = new Set(draft.refs)
+    let mode = record.mode
     if (applyDirty) {
       for (const [tool, state] of this.dirtyEdges.get(key) ?? []) {
         if (state === 'unset') edges.delete(tool)
@@ -1086,9 +1279,11 @@ export class Registry {
         if (included) refs.add(ref)
         else refs.delete(ref)
       }
+      const patch = this.dirtyConfigs.get(key)
+      if (patch?.mode !== undefined) mode = patch.mode
     }
 
-    return { key, mode: resolved?.node.mode ?? record.mode, edges, refs: [...refs] }
+    return { key, mode, edges, refs: [...refs] }
   }
 
   /**
@@ -1346,15 +1541,55 @@ export class Registry {
     return { key, record }
   }
 
-  private requireEditable(group: string): void {
-    if (!this.requireGroup(group).editable) {
-      throw new RegistryError('locked', `组被锁住，不能改配置内容：${group}`, { group })
+  /**
+   * 内容编辑的统一闸门：来源锁与组锁任一成立都拒。
+   * 只想"撤回自己的改动"的入口（重置、单条撤回）**不走这里**——锁不挡重置。
+   */
+  private requireContentEditable(record: ConfigRecord): void {
+    const key = readableName(record.group, record.name)
+    if (this.isSourceLocked(key)) {
+      throw new RegistryError('locked', `配置被来源锁定，不能改配置内容：${key}`, {
+        field: 'config',
+        group: record.group,
+        name: record.name,
+      })
+    }
+    if (!this.requireGroup(record.group).editable) {
+      throw new RegistryError('locked', `组被锁住，不能改配置内容：${record.group}`, {
+        group: record.group,
+      })
     }
   }
 
   private isEditable(group: string): boolean {
     // 组缺失时按可编辑处理：配置可能在组被删的中间态里被读到，此时宁可让脏数据生效也别整条失效。
     return this.groups.get(group)?.editable !== false
+  }
+
+  /** 这条配置是否被来源锁住（只读内存；不落库，重启后由注册方重新声明）。 */
+  private isSourceLocked(key: string): boolean {
+    return this.sourceLocks.has(key)
+  }
+
+  /**
+   * 声明一条配置的来源锁；返回是否真的变了。
+   * 用户配置不能有来源锁：它没有基线/脏层两层结构，锁住之后用户既改不了也等不到
+   * "重启后注册方重新声明"，直接拒比静默忽略更诚实。
+   */
+  private declareSourceLock(record: ConfigRecord, locked: boolean): boolean {
+    const key = readableName(record.group, record.name)
+    if (record.source === 'user' && locked) {
+      throw new RegistryError('invalid', `用户配置不能声明来源锁：${key}`, {
+        field: 'locked',
+        group: record.group,
+        name: record.name,
+      })
+    }
+    if (this.isSourceLocked(key) === locked) return false
+    if (locked) this.sourceLocks.add(key)
+    else this.sourceLocks.delete(key)
+    this.invalidate()
+    return true
   }
 
   private hasDirty(key: string): boolean {

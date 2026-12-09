@@ -285,7 +285,13 @@ export function modeVerdict(mode: Mode): Exclude<EdgeState, 'unset'> {
   return mode === 'blacklist' ? 'include' : 'exclude'
 }
 
-/** 三态循环：包含 → 排除 → 无关 → 包含。 */
+/**
+ * 三态循环：包含 → 排除 → 无关 → 包含。
+ *
+ * 注意「无关」在服务端是"没改过"（撤掉覆盖、回基线），不是一块墓碑：
+ * 所以对**基线本来就有边**的那一行，第三次点击会落回基线值，看起来在两态之间跳。
+ * 这是产品裁决接受的行为，不是这里的 bug；面板这轮不改。
+ */
 export function nextEdge(state: EdgeState): EdgeState {
   return state === 'unset' ? 'include' : state === 'include' ? 'exclude' : 'unset'
 }

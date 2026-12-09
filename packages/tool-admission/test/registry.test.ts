@@ -14,8 +14,13 @@ import type {
 import type { EdgeState, Mode } from '../src/shared/types.js'
 
 /** 直接往库里种一条配置行：坏图没法再通过 API 造出来，只能用"旧数据"复现。 */
-function recordOf(group: string, name: string, mode: Mode = 'blacklist'): ConfigRecord {
-  return { group, name, mode, candidates: [], prompt: '', source: 'registrant' }
+function recordOf(
+  group: string,
+  name: string,
+  mode: Mode = 'blacklist',
+  source = 'registrant',
+): ConfigRecord {
+  return { group, name, mode, candidates: [], prompt: '', source }
 }
 
 /** 脏覆盖明细的期望值；只写关心的那几项，其余按"没有覆盖"。 */
@@ -148,13 +153,12 @@ test('重置：清四类脏数据回基线，锁不挡重置', async () => {
   await externalConfig(registry, 'mod', 'rules', {
     mode: 'blacklist',
     edges: { shell: 'exclude', browser: 'exclude' },
-    refs: ['lib/base'],
     message: '基线话术',
   })
   await registry.setActive({ group: 'mod', config: 'rules' })
 
   await registry.setEdge({ group: 'mod', config: 'rules', tool: 'shell', state: 'include' })
-  await registry.setRef({ group: 'mod', config: 'rules', ref: 'lib/base', included: false })
+  await registry.setRef({ group: 'mod', config: 'rules', ref: 'lib/base', included: true })
   await registry.setMode({ group: 'mod', config: 'rules', mode: 'whitelist' })
   await registry.setPrompt({ group: 'mod', config: 'rules', prompt: '改过的话术' })
   assert.deepEqual(
@@ -166,7 +170,7 @@ test('重置：清四类脏数据回基线，锁不挡重置', async () => {
       prompt: true,
     }),
   )
-  assert.deepEqual([...registry.resolveScope('mod/rules')], ['mod/rules'])
+  assert.deepEqual([...registry.resolveScope('mod/rules')], ['mod/rules', 'lib/base'])
 
   // 锁住不影响重置：撤回自己的改动不是改注册方的定义。
   await registry.lock({ group: 'mod', editable: false })
@@ -182,8 +186,9 @@ test('重置：清四类脏数据回基线，锁不挡重置', async () => {
     ['browser', 'exclude'],
     ['shell', 'exclude'],
   ]))
-  assert.deepEqual(resolved?.config.refs, ['lib/base'])
-  assert.deepEqual(registry.resolveScope('mod/rules'), new Set(['mod/rules', 'lib/base']))
+  // 引用是用户后来加的覆盖，重置后回到基线（注册方没声明引用）。
+  assert.deepEqual(resolved?.config.refs, [])
+  assert.deepEqual(registry.resolveScope('mod/rules'), new Set(['mod/rules']))
   assert.deepEqual(registry.evaluate(undefined, 'shell'), [
     { config: 'mod/rules', message: '基线话术' },
   ])
@@ -475,6 +480,151 @@ test('锁拒绝内容编辑，但不挡激活、在工作与重置', async () =>
   await assert.rejects(registry.userGroup().lock(false), /不能锁/)
 })
 
+test('配置锁：声明后脏层不生效、四类内容编辑被拒，但不挡重置与单条撤回', async () => {
+  const { registry, changes } = await rig()
+  await externalConfig(registry, 'lib', 'base', { mode: 'blacklist' })
+  await externalConfig(registry, 'mod', 'rules', {
+    mode: 'blacklist',
+    edges: { shell: 'exclude' },
+  })
+  await registry.setEdge({ group: 'mod', config: 'rules', tool: 'shell', state: 'include' })
+  await registry.setRef({ group: 'mod', config: 'rules', ref: 'lib/base', included: true })
+  await registry.setMode({ group: 'mod', config: 'rules', mode: 'whitelist' })
+  await registry.setPrompt({ group: 'mod', config: 'rules', prompt: '改过' })
+  await registry.setActive({ group: 'mod', config: 'rules' })
+
+  // 同名 addConfig 不改内容，但锁声明"声明即事实"。
+  await registry.addConfig({ group: 'mod', name: 'rules', message: '不该写进去', locked: true })
+  assert.deepEqual(changes.at(-1), {
+    kind: 'locked',
+    group: 'mod',
+    config: 'mod/rules',
+    sourceLocked: true,
+  })
+  const [view] = registry.listConfigs('mod')
+  assert.equal(view?.locked, true)
+  assert.equal(view?.lockedBySource, true)
+  // 脏行还在（present），但锁住时回基线（applied 为假）。
+  assert.equal(view?.mode, 'blacklist')
+  assert.deepEqual(view?.edges, [{ tool: 'shell', state: 'exclude' }])
+  assert.deepEqual(view?.refs, [])
+  assert.equal(view?.prompt, '')
+  assert.deepEqual(
+    view?.dirty,
+    dirtyOf(true, false, { edges: ['shell'], refs: ['lib/base'], mode: true, prompt: true }),
+  )
+  assert.deepEqual(registry.evaluate(undefined, 'shell'), [{ config: 'mod/rules' }])
+
+  const rejected = (error: unknown) =>
+    error instanceof RegistryError && error.kind === 'locked' && /来源锁定/.test(error.message)
+  await assert.rejects(
+    registry.setEdge({ group: 'mod', config: 'rules', tool: 'browser', state: 'include' }),
+    rejected,
+  )
+  await assert.rejects(
+    registry.setRef({ group: 'mod', config: 'rules', ref: 'lib/base', included: false }),
+    rejected,
+  )
+  await assert.rejects(
+    registry.setMode({ group: 'mod', config: 'rules', mode: 'blacklist' }),
+    rejected,
+  )
+  await assert.rejects(
+    registry.setPrompt({ group: 'mod', config: 'rules', prompt: 'x' }),
+    rejected,
+  )
+
+  // 撤回自己的改动不是改内容：锁不挡单条撤回，也不挡重置。
+  await registry.clearEdgeOverride({ group: 'mod', name: 'rules', tool: 'shell' })
+  await registry.clearRefOverride({ group: 'mod', name: 'rules', ref: 'lib/base' })
+  assert.deepEqual(
+    registry.dirtyState({ group: 'mod', config: 'rules' }),
+    dirtyOf(true, false, { mode: true, prompt: true }),
+  )
+  await registry.resetConfig({ group: 'mod', config: 'rules' })
+  assert.deepEqual(registry.dirtyState({ group: 'mod', config: 'rules' }), dirtyOf(false, false))
+
+  // 注册方下次提交说"不锁"，内容编辑立刻恢复。
+  await registry.addConfig({ group: 'mod', name: 'rules', locked: false })
+  assert.equal(registry.listConfigs('mod')[0]?.lockedBySource, false)
+  await registry.setEdge({ group: 'mod', config: 'rules', tool: 'browser', state: 'include' })
+  assert.deepEqual(registry.listConfigs('mod')[0]?.edges, [
+    { tool: 'browser', state: 'include' },
+    { tool: 'shell', state: 'exclude' },
+  ])
+})
+
+test('配置锁：只存内存，不写 configs 表，重开注册表即消失', async () => {
+  const persistence = new MemoryPersistence()
+  const repo = createRepository(persistence, { degraded: false })
+  const registry = await Registry.open(repo)
+  const mod = await registry.registerGroup({ id: 'mod' })
+  await mod.addConfig({ name: 'rules', locked: true })
+  assert.equal(registry.listConfigs('mod')[0]?.lockedBySource, true)
+
+  // 锁不在配置行里（schema 也不允许它落库，所以行上连字段都没有）。
+  const row = repo.getConfig('mod', 'rules') as unknown as Record<string, unknown>
+  assert.equal('locked' in row, false)
+  assert.equal('lockedBySource' in row, false)
+
+  // 换一个 Repository 读同一份存储 = 进程重启：锁不在了，等注册方重新声明。
+  const reopened = await Registry.open(createRepository(persistence, { degraded: false }))
+  assert.equal(reopened.listConfigs('mod')[0]?.lockedBySource, false)
+  assert.equal(reopened.listConfigs('mod')[0]?.locked, false)
+})
+
+test('配置锁：用户组声明 locked 直接拒（invalid），不静默忽略', async () => {
+  const { registry } = await rig()
+  await assert.rejects(
+    registry.userGroup().addConfig({ name: 'mine', locked: true }),
+    (error: unknown) =>
+      error instanceof RegistryError && error.kind === 'invalid' && /来源锁/.test(error.message),
+  )
+  assert.deepEqual(registry.listConfigs('user'), [])
+})
+
+test('配置锁：provider 整组提交重建锁集合，没声明的旧配置顺带解锁', async () => {
+  const { registry } = await rig()
+  const mcp = await registry.registerGroup({ id: 'mcp' })
+  await mcp.addConfig({ name: 'local', mode: 'blacklist' })
+
+  const lockedOf = (group: string) =>
+    Object.fromEntries(
+      registry.listConfigs(group).map((view) => [view.key, view.lockedBySource]),
+    )
+
+  // 首次提交：a 锁住，b 没声明 = 不锁。
+  await registry.registerProvider({
+    name: 'mcp',
+    provide: () => ({ configs: [{ name: 'a', locked: true }, { name: 'b' }] }),
+  })
+  assert.deepEqual(lockedOf('mcp'), { 'mcp/a': true, 'mcp/b': false, 'mcp/local': false })
+  await assert.rejects(
+    registry.setEdge({ group: 'mcp', config: 'a', tool: 'shell', state: 'exclude' }),
+    /来源锁定/,
+  )
+
+  // 再次提交：a 不再声明 → 解锁；b 声明 → 锁上。整组快照语义。
+  await registry.registerProvider({
+    name: 'mcp',
+    provide: () => ({ configs: [{ name: 'a' }, { name: 'b', locked: true }] }),
+  })
+  assert.deepEqual(lockedOf('mcp'), { 'mcp/a': false, 'mcp/b': true, 'mcp/local': false })
+  await registry.setEdge({ group: 'mcp', config: 'a', tool: 'shell', state: 'exclude' })
+  await assert.rejects(
+    registry.setEdge({ group: 'mcp', config: 'b', tool: 'shell', state: 'exclude' }),
+    /来源锁定/,
+  )
+
+  // 第三次提交不再给 a：配置按既有语义保留，但它也不再被 provider 声明锁住。
+  await registry.registerProvider({
+    name: 'mcp',
+    provide: () => ({ configs: [{ name: 'b', locked: true }] }),
+  })
+  assert.deepEqual(lockedOf('mcp'), { 'mcp/a': false, 'mcp/b': true, 'mcp/local': false })
+  await registry.setEdge({ group: 'mcp', config: 'a', tool: 'browser', state: 'exclude' })
+})
+
 test('注册：保留 id、重名、句柄与 addConfig 的 no-op', async () => {
   const { registry, repo } = await rig()
   await assert.rejects(registry.registerGroup({ id: 'user' }), /保留名/)
@@ -559,8 +709,8 @@ test('读取失败方向：未知配置返回空集合/无脏状态，不抛错'
   assert.deepEqual(registry.candidates(), [])
 })
 
-test('墓碑语义：脏边 unset 覆盖基线 include，脏引用删除墓碑覆盖基线引用', async () => {
-  const { registry } = await rig()
+test('无关 = 没改过：setEdge(unset) 删掉脏行回基线，setRef(false) 撤不掉基线引用', async () => {
+  const { registry, repo } = await rig()
   await externalConfig(registry, 'lib', 'deny', {
     mode: 'blacklist',
     edges: { browser: 'exclude' },
@@ -573,20 +723,54 @@ test('墓碑语义：脏边 unset 覆盖基线 include，脏引用删除墓碑�
   await registry.setActive({ group: 'mod', config: 'rules' })
 
   assert.deepEqual(registry.evaluate(undefined, 'shell'), [])
-  // 白名单里把基线 include 抹成 unset → 回到"无关"，白名单默认拒绝。
-  await registry.setEdge({ group: 'mod', config: 'rules', tool: 'shell', state: 'unset' })
+  // 先把基线 include 改成排除（覆盖），再点「无关」= 删掉覆盖 → 回到基线 include。
+  await registry.setEdge({ group: 'mod', config: 'rules', tool: 'shell', state: 'exclude' })
   assert.deepEqual(registry.evaluate(undefined, 'shell'), [{ config: 'mod/rules' }])
-  await registry.setEdge({ group: 'mod', config: 'rules', tool: 'shell', state: 'include' })
+  await registry.setEdge({ group: 'mod', config: 'rules', tool: 'shell', state: 'unset' })
+  assert.deepEqual(repo.listDirty(configKey('mod', 'rules')).edges, [])
   assert.deepEqual(registry.evaluate(undefined, 'shell'), [])
+
+  // 基线没有的边写「无关」是 no-op：没有脏行可删。
+  await registry.setEdge({ group: 'mod', config: 'rules', tool: 'browser', state: 'unset' })
+  assert.deepEqual(repo.listDirty(configKey('mod', 'rules')).edges, [])
 
   await registry.setActive({ group: 'mod', config: null })
   await registry.setActive({ group: 'app', config: 'root' })
   assert.deepEqual(registry.evaluate(undefined, 'browser'), [{ config: 'app/root' }])
-  // 删掉引用后 lib/deny 不再可达 → 黑名单默认放行。
+  // 基线引用撤不掉：included:false 只删"用户加的引用"，这里没有脏行，是 no-op。
   await registry.setRef({ group: 'app', config: 'root', ref: 'lib/deny', included: false })
-  assert.deepEqual(registry.evaluate(undefined, 'browser'), [])
-  await registry.setRef({ group: 'app', config: 'root', ref: 'lib/deny', included: true })
+  assert.deepEqual(repo.listDirty(configKey('app', 'root')).refs, [])
   assert.deepEqual(registry.evaluate(undefined, 'browser'), [{ config: 'app/root' }])
+  // 用户加的那条（哪怕值和基线一样）能撤回；基线引用本身还在。
+  await registry.setRef({ group: 'app', config: 'root', ref: 'lib/deny', included: true })
+  assert.deepEqual(
+    repo.listDirty(configKey('app', 'root')).refs.map((ref) => [ref.ref, ref.included]),
+    [[configKey('lib', 'deny'), true]],
+  )
+  await registry.setRef({ group: 'app', config: 'root', ref: 'lib/deny', included: false })
+  assert.deepEqual(repo.listDirty(configKey('app', 'root')).refs, [])
+  assert.deepEqual(registry.evaluate(undefined, 'browser'), [{ config: 'app/root' }])
+})
+
+test('旧数据：脏表里的墓碑读入时当没改过，并在 ready 里清掉', async () => {
+  const persistence = new MemoryPersistence()
+  const repo = createRepository(persistence, { degraded: false })
+  await repo.putGroup({ id: 'mod', display: {}, owner: 'registrant', editable: true, working: true })
+  await repo.putConfig(recordOf('mod', 'rules'))
+  await repo.putEdge(configKey('mod', 'rules'), 'shell', 'include')
+  await repo.putRef(configKey('mod', 'rules'), configKey('mod', 'other'))
+  // 旧库才有的两块墓碑：新写入路径不会再产生它们。
+  await repo.putDirtyEdge(configKey('mod', 'rules'), 'shell', 'unset')
+  await repo.putDirtyRef(configKey('mod', 'rules'), configKey('mod', 'other'), false)
+
+  const registry = await Registry.open(repo)
+  // 读入时当"没改过"：基线照旧生效，脏状态是空的。
+  assert.deepEqual(registry.dirtyState({ group: 'mod', config: 'rules' }), dirtyOf(false, false))
+  const [view] = registry.listConfigs('mod')
+  assert.deepEqual(view?.edges, [{ tool: 'shell', state: 'include' }])
+  assert.deepEqual(view?.refs, ['mod/other'])
+  // ready 里尽力清掉：脏表不再有这两行（失败也不影响启动，所以这里只断言结果）。
+  assert.deepEqual(repo.listDirty(configKey('mod', 'rules')), { edges: [], refs: [] })
 })
 
 test('事件：每次成功写一条，幂等 no-op 不发', async () => {
@@ -647,7 +831,7 @@ test('事件：没有 ctx 时写操作照常成功', async () => {
   assert.deepEqual(registry.evaluate(undefined, 'shell'), [{ config: 'g/c' }])
 })
 
-test('编辑：同值重复写是 no-op，不产生事件也不改库', async () => {
+test('编辑：同值重复写是 no-op，「无关」是撤回而不是写墓碑', async () => {
   const { registry, repo, changes } = await rig()
   await externalConfig(registry, 'mod', 'rules', {
     mode: 'blacklist',
@@ -657,16 +841,24 @@ test('编辑：同值重复写是 no-op，不产生事件也不改库', async ()
   const afterFirst = changes.length
   await registry.setEdge({ group: 'mod', config: 'rules', tool: 'shell', state: 'include' })
   assert.equal(changes.length, afterFirst)
-  // 覆盖"存没存过"：没有脏行时即使和基线同值也要落一行（browser 是基线里没有的 unset 墓碑）。
+
+  // 没有脏行时「无关」是 no-op：不改库、不发事件（基线没有这条边，本来就没改过）。
   await registry.setEdge({ group: 'mod', config: 'rules', tool: 'browser', state: 'unset' })
-  await registry.setEdge({ group: 'mod', config: 'rules', tool: 'shell', state: 'unset' })
+  assert.equal(changes.length, afterFirst)
   assert.deepEqual(
     repo.listDirty(configKey('mod', 'rules')).edges.map((edge) => [edge.tool, edge.state]),
-    [
-      ['browser', 'unset'],
-      ['shell', 'unset'],
-    ],
+    [['shell', 'include']],
   )
+
+  // 有脏行时「无关」= 删掉它，回到基线 exclude（不是写一块 unset 墓碑）。
+  await registry.setEdge({ group: 'mod', config: 'rules', tool: 'shell', state: 'unset' })
+  assert.deepEqual(repo.listDirty(configKey('mod', 'rules')).edges, [])
+  assert.deepEqual(registry.listConfigs('mod')[0]?.edges, [{ tool: 'shell', state: 'exclude' }])
+
+  // 再点一次「无关」仍然是 no-op。
+  const afterUnset = changes.length
+  await registry.setEdge({ group: 'mod', config: 'rules', tool: 'shell', state: 'unset' })
+  assert.equal(changes.length, afterUnset)
 })
 
 test('编辑引入成环：抛 WouldBreakError，不落库、不发事件', async () => {
@@ -696,29 +888,29 @@ test('编辑引入成环：抛 WouldBreakError，不落库、不发事件', asyn
 
 test('已坏的图允许继续编辑：部分修复与完全修复都放行', async () => {
   const repo = createRepository(new MemoryPersistence(), { degraded: false })
-  await repo.putGroup({ id: 'app', display: {}, owner: 'registrant', editable: true, working: true })
-  await repo.putConfig(recordOf('app', 'a'))
-  await repo.putConfig(recordOf('app', 'b'))
-  await repo.putConfig(recordOf('app', 'c'))
-  await repo.putRef(configKey('app', 'a'), configKey('app', 'b'))
-  await repo.putRef(configKey('app', 'b'), configKey('app', 'a'))
-  await repo.putRef(configKey('app', 'b'), configKey('app', 'c'))
-  await repo.putRef(configKey('app', 'c'), configKey('app', 'b'))
+  // 用户配置：它们改的就是自己的基线，所以能真删引用（外部配置的基线引用撤不掉）。
+  await repo.putConfig(recordOf('user', 'a', 'blacklist', 'user'))
+  await repo.putConfig(recordOf('user', 'b', 'blacklist', 'user'))
+  await repo.putConfig(recordOf('user', 'c', 'blacklist', 'user'))
+  await repo.putRef(configKey('user', 'a'), configKey('user', 'b'))
+  await repo.putRef(configKey('user', 'b'), configKey('user', 'a'))
+  await repo.putRef(configKey('user', 'b'), configKey('user', 'c'))
+  await repo.putRef(configKey('user', 'c'), configKey('user', 'b'))
   const registry = await Registry.open(repo)
-  await registry.setActive({ group: 'app', config: 'a' })
+  await registry.setActive({ group: 'user', config: 'a' })
   assert.deepEqual(registry.evaluate(undefined, 'shell'), [])
 
   // 部分修复：删 b→a 后 b 仍与 c 成环；编辑前就坏，放行。
-  await registry.setRef({ group: 'app', config: 'b', ref: 'app/a', included: false })
-  assert.deepEqual([...registry.resolveScope('app/b')].sort(), ['app/b', 'app/c'])
+  await registry.setRef({ group: 'user', config: 'b', ref: 'user/a', included: false })
+  assert.deepEqual([...registry.resolveScope('user/b')].sort(), ['user/b', 'user/c'])
 
   // 完全修复：删 c→b 后 b→c 仍在，但环已经解开；编辑前仍坏，放行。
-  await registry.setRef({ group: 'app', config: 'c', ref: 'app/b', included: false })
-  assert.deepEqual([...registry.resolveScope('app/b')].sort(), ['app/b', 'app/c'])
+  await registry.setRef({ group: 'user', config: 'c', ref: 'user/b', included: false })
+  assert.deepEqual([...registry.resolveScope('user/b')].sort(), ['user/b', 'user/c'])
 
   // 再删 b→c，回到单点作用域。
-  await registry.setRef({ group: 'app', config: 'b', ref: 'app/c', included: false })
-  assert.deepEqual([...registry.resolveScope('app/b')], ['app/b'])
+  await registry.setRef({ group: 'user', config: 'b', ref: 'user/c', included: false })
+  assert.deepEqual([...registry.resolveScope('user/b')], ['user/b'])
 })
 
 test('上游同层冲突：拒到根上，报层号与两端配置', async () => {
@@ -864,12 +1056,11 @@ test('配置视图：脏层已盖、锁住后回到基线', async () => {
     name: 'rules',
     mode: 'blacklist',
     edges: { shell: 'exclude', browser: 'exclude' },
-    refs: ['lib/base'],
     message: '基线话术',
   })
 
   await registry.setEdge({ group: 'mod', config: 'rules', tool: 'shell', state: 'include' })
-  await registry.setRef({ group: 'mod', config: 'rules', ref: 'lib/base', included: false })
+  await registry.setRef({ group: 'mod', config: 'rules', ref: 'lib/base', included: true })
   await registry.setMode({ group: 'mod', config: 'rules', mode: 'whitelist' })
   await registry.setPrompt({ group: 'mod', config: 'rules', prompt: '改过话术' })
 
@@ -881,11 +1072,12 @@ test('配置视图：脏层已盖、锁住后回到基线', async () => {
       display: 'rules',
       mode: 'whitelist',
       locked: false,
+      lockedBySource: false,
       edges: [
         { tool: 'browser', state: 'exclude' },
         { tool: 'shell', state: 'include' },
       ],
-      refs: [],
+      refs: ['lib/base'],
       prompt: '改过话术',
       dirty: dirtyOf(true, true, {
         edges: ['shell'],
@@ -901,12 +1093,13 @@ test('配置视图：脏层已盖、锁住后回到基线', async () => {
   await registry.lock({ group: 'mod', editable: false })
   const [locked] = registry.listConfigs('mod')
   assert.equal(locked?.locked, true)
+  assert.equal(locked?.lockedBySource, false)
   assert.equal(locked?.mode, 'blacklist')
   assert.deepEqual(locked?.edges, [
     { tool: 'browser', state: 'exclude' },
     { tool: 'shell', state: 'exclude' },
   ])
-  assert.deepEqual(locked?.refs, ['lib/base'])
+  assert.deepEqual(locked?.refs, [])
   assert.equal(locked?.prompt, '基线话术')
   assert.deepEqual(
     locked?.dirty,
@@ -948,15 +1141,18 @@ test('配置视图：按组过滤、未知组返回空、排序稳定', async ()
 
 test('单条覆盖：只删指定的一条，锁不挡，用户配置是 no-op', async () => {
   const { registry, repo, changes } = await rig()
-  await externalConfig(registry, 'lib', 'base', { mode: 'blacklist' })
+  const lib = await registry.registerGroup({ id: 'lib' })
+  await lib.addConfig({ name: 'base', mode: 'blacklist' })
+  await lib.addConfig({ name: 'extra', mode: 'blacklist' })
   await externalConfig(registry, 'mod', 'rules', {
     mode: 'blacklist',
     edges: { shell: 'exclude', browser: 'exclude' },
     refs: ['lib/base'],
   })
   await registry.setEdge({ group: 'mod', config: 'rules', tool: 'shell', state: 'include' })
-  await registry.setEdge({ group: 'mod', config: 'rules', tool: 'browser', state: 'unset' })
-  await registry.setRef({ group: 'mod', config: 'rules', ref: 'lib/base', included: false })
+  await registry.setEdge({ group: 'mod', config: 'rules', tool: 'browser', state: 'include' })
+  // 覆盖只能是"用户加的那条引用"；基线引用撤不掉（无关 = 没改过）。
+  await registry.setRef({ group: 'mod', config: 'rules', ref: 'lib/extra', included: true })
   await registry.setMode({ group: 'mod', config: 'rules', mode: 'whitelist' })
   await registry.setPrompt({ group: 'mod', config: 'rules', prompt: '改过' })
   await registry.lock({ group: 'mod', editable: false })
@@ -965,10 +1161,10 @@ test('单条覆盖：只删指定的一条，锁不挡，用户配置是 no-op',
   await registry.clearEdgeOverride({ group: 'mod', name: 'rules', tool: 'shell' })
   assert.deepEqual(
     registry.dirtyState({ group: 'mod', config: 'rules' }),
-    dirtyOf(true, false, { edges: ['browser'], refs: ['lib/base'], mode: true, prompt: true }),
+    dirtyOf(true, false, { edges: ['browser'], refs: ['lib/extra'], mode: true, prompt: true }),
   )
   await registry.clearEdgeOverride({ group: 'mod', name: 'rules', tool: 'browser' })
-  await registry.clearRefOverride({ group: 'mod', name: 'rules', ref: 'lib/base' })
+  await registry.clearRefOverride({ group: 'mod', name: 'rules', ref: 'lib/extra' })
   assert.deepEqual(
     registry.dirtyState({ group: 'mod', config: 'rules' }),
     dirtyOf(true, false, { mode: true, prompt: true }),
@@ -985,7 +1181,7 @@ test('单条覆盖：只删指定的一条，锁不挡，用户配置是 no-op',
     group: 'mod',
     config: 'mod/rules',
     field: 'refs',
-    target: 'lib/base',
+    target: 'lib/extra',
   })
 
   // 用户配置没有覆盖层：no-op，不报错、不发事件。

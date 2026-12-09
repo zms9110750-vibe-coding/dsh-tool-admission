@@ -12,6 +12,18 @@ export * from './shared/index.js'
 export * from './host/storage.js'
 export * from './host/registry.js'
 export {
+  MCP_BASELINE_CONFIG,
+  MCP_BASELINE_MODE,
+  MCP_DEBOUNCE_MS,
+  MCP_GROUP,
+  MCP_GROUP_DISPLAY,
+  MCP_GROUP_OWNER,
+  installMcpGroup,
+  mcpServerOf,
+  mcpToolNames,
+} from './host/mcp-group.js'
+export type { McpGroupDeps, McpGroupHost, McpToolListing } from './host/mcp-group.js'
+export {
   DATABASE_SEGMENTS,
   DEFAULT_CONFIG,
   DEFAULT_FALLBACK_MESSAGE,
@@ -24,7 +36,6 @@ export {
   defaultDatabasePath,
   inject,
   listToolsOf,
-  mcpServerOf,
   mountStorageBackend,
   watchStorageDomain,
 } from './host/plugin.js'

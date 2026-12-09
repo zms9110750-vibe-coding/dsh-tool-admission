@@ -25,6 +25,7 @@ function config(key: string, refs: readonly string[] = [], edges: ConfigView['ed
     display: key,
     mode: 'whitelist',
     locked: false,
+    lockedBySource: false,
     edges,
     refs,
     prompt: '',

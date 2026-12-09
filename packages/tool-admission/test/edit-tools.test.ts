@@ -149,7 +149,7 @@ test('config_view：看单条时给显式边、引用、模式、话术与脏状
     edges: { browser: 'include', shell: 'exclude' },
     message: '不许用 shell',
   })
-  await registry.setEdge({ group: 'mcp', config: 'tools', tool: 'browser', state: 'unset' })
+  await registry.setEdge({ group: 'mcp', config: 'tools', tool: 'browser', state: 'exclude' })
 
   const out = await view(tool, { config: 'mcp/tools' })
   const config = out.configs[0]
@@ -158,7 +158,10 @@ test('config_view：看单条时给显式边、引用、模式、话术与脏状
   assert.equal(config.group, 'mcp')
   assert.equal(config.name, 'tools')
   assert.equal(config.mode, 'blacklist')
-  assert.deepEqual(config.edges, [{ tool: 'shell', state: 'exclude' }])
+  assert.deepEqual(config.edges, [
+    { tool: 'browser', state: 'exclude' },
+    { tool: 'shell', state: 'exclude' },
+  ])
   assert.deepEqual(config.refs, [])
   assert.equal(config.prompt, '不许用 shell')
   assert.deepEqual(config.dirty, {
