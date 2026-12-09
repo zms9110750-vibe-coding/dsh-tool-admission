@@ -734,6 +734,48 @@ test('快照 ui：显式 false 时 snapshot 与 op:"tools" 的回包都带 false
   assert.equal(tools.data.toolsUnavailable, true)
 })
 
+test('op:"ui"：缺省回 { showSwitcher: true }，回包只有 ui 一个字段', async () => {
+  const registry = await Registry.open(createRepository(new MemoryPersistence(), { degraded: false }))
+  const api = createToolAdmissionApi({ registry, getRevision: () => 1 })
+
+  const body = (await (await api(post({ op: 'ui' }))).json()) as {
+    ok: true
+    data: Record<string, unknown>
+  }
+  assert.deepEqual(body, { ok: true, data: { ui: { showSwitcher: true } } })
+})
+
+test('op:"ui"：显式 false 原样返回，且不读注册表/不列工具目录', async () => {
+  const registry = await Registry.open(createRepository(new MemoryPersistence(), { degraded: false }))
+  let listed = 0
+  const api = createToolAdmissionApi({
+    registry,
+    getRevision: () => 1,
+    ui: { showSwitcher: false },
+    listTools: () => {
+      listed += 1
+      throw new Error('读界面开关不该列工具')
+    },
+  })
+
+  const body = (await (await api(post({ op: 'ui' }))).json()) as {
+    data: { ui: { showSwitcher: boolean } }
+  }
+  assert.deepEqual(body.data, { ui: { showSwitcher: false } })
+  assert.equal(listed, 0, 'op:"ui" 不该触发工具目录')
+})
+
+test('op:"ui"：多余字段按 strictObject 拒绝（session 对它是无意义的）', async () => {
+  const registry = await Registry.open(createRepository(new MemoryPersistence(), { degraded: false }))
+  const api = createToolAdmissionApi({ registry, getRevision: () => 1 })
+
+  const response = await api(post({ op: 'ui', session: 's1' }))
+  assert.equal(response.status, 400)
+  const body = (await response.json()) as { ok: false; error: { code: string; field?: string } }
+  assert.equal(body.error.code, 'invalid-request')
+  assert.equal(body.error.field, 'session')
+})
+
 test('apply 把行配置里的 showSwitcher 透到 HTTP 选项', async () => {
   const fake = fakeHost({ tools: [{ name: 'bash' }] })
   apply(asHost(fake.host), { ...DEFAULT_CONFIG, showSwitcher: false })

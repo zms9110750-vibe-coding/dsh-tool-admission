@@ -297,12 +297,24 @@ export function nextEdge(state: EdgeState): EdgeState {
 }
 
 /**
- * 输入区切换器要不要显示。
+ * 界面策略里的切换器开关要不要开。
  *
- * 只有 Host 显式下发 `ui.showSwitcher === false` 才隐藏；字段缺失（老 Host）、
- * `ui` 缺失、还没有快照，一律按默认 `true` —— 开关的存在不能改变现有部署的行为。
+ * 只有 Host 显式下发 `showSwitcher === false` 才关；字段缺失（老 Host）、
+ * `ui` 缺失、探测失败（null），一律按默认 `true` —— 开关的存在不能改变现有
+ * 部署的行为，也不能因为一次请求失败把功能藏掉。
+ * @param ui - 快照/探测里的 `ui`，未知时传 null。
+ */
+export function switcherEnabled(ui: Snapshot['ui'] | null | undefined): boolean {
+  return ui?.showSwitcher !== false
+}
+
+/**
+ * 输入区切换器要不要显示（组件内的第二道闸）。
+ *
+ * 注册阶段已经按 `switcherEnabled` 做过决定；这里保留同样的判断，用于
+ * 兜底路径（探测失败仍注册）以及将来快照晚到时的一致性。
  * @param snapshot - 当前快照，未加载时传 null。
  */
 export function switcherVisible(snapshot: Snapshot | null): boolean {
-  return snapshot?.ui?.showSwitcher !== false
+  return switcherEnabled(snapshot?.ui)
 }

@@ -191,6 +191,16 @@ const toolsRequest = z.strictObject({
 })
 
 /**
+ * 只读的界面策略。没有参数：界面开关来自 Host 行配置，与任何会话无关。
+ *
+ * 存在的理由：浏览器侧要在**注册之前**决定输入区切换器注不注册，而 boot 行
+ * 不下发行配置；整张快照太重（要算配置、图、工具目录），这个 op 只回 `{ ui }`。
+ */
+const uiRequest = z.strictObject({
+  op: z.literal('ui'),
+})
+
+/**
  * 写请求的公共骨架：`session` 只用于"写完回哪一份快照"，不参与写本身
  * （只有 `setActive` 把它当会话覆盖的键）。面板带上它，回包就和当前视图同视角。
  */
@@ -306,16 +316,21 @@ const requestSchema = z.discriminatedUnion('op', [
   snapshotRequest,
   pingRequest,
   toolsRequest,
+  uiRequest,
   ...writeRequests,
 ])
 
 type RequestInput = z.infer<typeof requestSchema>
-type WriteInput = Exclude<RequestInput, { op: 'snapshot' } | { op: 'ping' } | { op: 'tools' }>
+type WriteInput = Exclude<
+  RequestInput,
+  { op: 'snapshot' } | { op: 'ping' } | { op: 'tools' } | { op: 'ui' }
+>
 
 const OP_NAMES: readonly string[] = [
   'snapshot',
   'ping',
   'tools',
+  'ui',
   'addConfig',
   'setListed',
   'renameConfig',
@@ -450,6 +465,9 @@ export function createToolAdmissionApi(
           return ok(buildSnapshot(options, degraded, ui, parsed.data.session))
         case 'ping':
           return ok({ revision: options.getRevision(), changed: options.getRevision() !== parsed.data.revision })
+        case 'ui':
+          // 只回界面策略：不碰注册表、不列工具，专供首屏那一次 bootstrap。
+          return ok({ ui })
         case 'tools':
           // `ui` 包在 case 里：它不属于工具目录本身，不塞进 readTools 的返回。
           return ok({ ...readTools(options, parsed.data.session), ui })

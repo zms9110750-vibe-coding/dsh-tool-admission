@@ -108,6 +108,20 @@ export interface BrokenView {
   readonly exclude?: readonly string[]
 }
 
+/** 同源、相对文档的端点；末尾没有斜杠，宿主挂在 `/api/tool-admission`。 */
+export const ENDPOINT_PATH = 'api/tool-admission'
+
+/**
+ * 面板自己的界面开关，来自 Host 行的 `config`。
+ *
+ * 整个字段可缺省：老 Host 不下发时按默认处理（`showSwitcher` 缺省 true），
+ * 行为与没有这个开关时完全一致。
+ */
+export interface UiView {
+  /** 是否显示输入区的「工具 ▾」切换器；只有显式 false 才隐藏。 */
+  readonly showSwitcher?: boolean
+}
+
 /** 面板一次拉取的全量状态。 */
 export interface Snapshot {
   readonly revision: number
@@ -130,10 +144,7 @@ export interface Snapshot {
    * 整个字段可缺省：老 Host 不下发时按默认处理（`showSwitcher` 缺省 true），
    * 行为与没有这个开关时完全一致。
    */
-  readonly ui?: {
-    /** 是否显示输入区的「工具 ▾」切换器；只有显式 false 才隐藏。 */
-    readonly showSwitcher?: boolean
-  }
+  readonly ui?: UiView
 }
 
 export type ApiErrorCode =
@@ -178,6 +189,11 @@ export interface ToolsData {
   readonly toolsUnavailable: boolean
 }
 
+/** `ui` 的回包：整张快照之外唯一被客户端用到的界面策略。 */
+export interface UiData {
+  readonly ui: UiView
+}
+
 /** 写请求的回包：一律带新快照；只有 `addConfig` 多带 `created`/`key`。 */
 export interface WriteData {
   readonly snapshot: Snapshot
@@ -196,6 +212,11 @@ export type ReadRequest =
   | { readonly op: 'snapshot'; readonly session?: string }
   | { readonly op: 'ping'; readonly revision: number }
   | { readonly op: 'tools'; readonly session?: string }
+  /**
+   * 只读的界面策略：只为「输入区切换器该不该注册」这一次 bootstrap 存在。
+   * 整张快照太重（要算配置、图、工具目录），这个 op 只回 `{ ui }`。
+   */
+  | { readonly op: 'ui' }
 
 /** 写 op 的公共字段；`session` 只决定"回哪一份快照"。 */
 export interface WriteBase {
@@ -263,5 +284,6 @@ export function isWrite(request: RequestBody): request is WriteRequest {
     request.op === 'snapshot'
     || request.op === 'ping'
     || request.op === 'tools'
+    || request.op === 'ui'
   )
 }

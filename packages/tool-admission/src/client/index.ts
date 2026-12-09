@@ -10,38 +10,34 @@
  * - `main` 的 `tool-admission`：三栏面板；
  * - `sidebar.panellist` 的 `tool-admission`：侧栏入口（id 必须等于主面板 key）；
  * - `conversation.input.left`：输入区里、权限/计划之后的切换器。
+ *
+ * 切换器是 **A1：开关关掉就根本不注册**，不是「注册了再渲染 null」（A3）。浏览器
+ * 侧拿不到行配置，所以 `apply` 先 await 一次只读的 `{op:'ui'}`（见 `probe.ts`），
+ * 读到 `ui.showSwitcher === false` 就跳过第三处注册；失败/超时一律按 true 兜底。
+ *
+ * 为什么 `apply` 是 async、以及代价：cordis 的 fiber 在 `apply` 返回前保持
+ * LOADING，web boot 的 `entries.start()` 会 `await loader.await()`，后者等的是
+ * `fiber.inertia`（即本函数的 Promise）。所以这次探测的耗时是**整个首屏**的
+ * 耗时，不只是切换器出现的时机。因此：只读、只回 `{ ui }`、600ms 硬上限、
+ * 探测失败绝不 reject；面板与侧栏入口在 await 之前同步注册，不受它影响。
  */
 
 import type { AdmissionStore } from './store'
 import { AdmissionStore as Store } from './store'
 import { NS, en, zh } from './locales'
 import type { T } from './locales'
+import type { SlotsService } from './surfaces'
 import { PanelIcon } from './panel/PanelIcon'
 import { SessionSwitcher } from './panel/Switcher'
 import { ToolAdmissionPanel } from './panel/ToolAdmissionPanel'
+import { SWITCHER_PROBE_TIMEOUT_MS, probeUi } from './probe'
+import { registerSurfaces } from './surfaces'
 
-/** 主面板 key 与侧栏入口 id：两者必须相等。 */
-export const PANEL_ID = 'tool-admission'
+export type { SlotsService, SlotOptions } from './surfaces'
+export { PANEL_ID, SWITCHER_ID } from './surfaces'
 
 /** 需要的宿主服务：槽位与文案。 */
 export const inject = ['slots', 'locale']
-
-/** 槽位注册选项：只声明用到的字段。 */
-interface SlotOptions {
-  readonly name: string
-  readonly id?: string
-  readonly key?: string
-  readonly order?: number
-  readonly label?: () => string
-  readonly locale?: string
-  readonly inject?: (...args: unknown[]) => Record<string, unknown>
-}
-
-/** 本插件用到的 slot 服务面。 */
-interface SlotsService {
-  register(options: SlotOptions, component: unknown): () => void
-  inject(owner: string, contribute: () => () => void): () => void
-}
 
 /** 本插件用到的 locale 服务面。 */
 interface LocaleService {
@@ -58,10 +54,15 @@ export interface ClientContext {
 }
 
 /**
- * 注册面板、侧栏入口与切换器。
+ * 注册面板、侧栏入口，并按 Host 的界面策略决定要不要注册切换器。
+ *
+ * 永不 reject：面板/侧栏是同步注册（与开关无关），切换器那一步的探测失败由
+ * `registerSwitcher` 折成「按 true 兜底」。若面板注册本身抛错，那是编程错误，
+ * 应该大声失败 —— 与改造前一致。
  * @param ctx - 浏览器插件上下文。
+ * @returns 在切换器的注册决策完成之后 resolve。
  */
-export function apply(ctx: ClientContext): void {
+export function apply(ctx: ClientContext): Promise<void> {
   ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'tool-admission: dictionaries')
 
   const t = ctx.locale.bind(NS)
@@ -69,26 +70,24 @@ export function apply(ctx: ClientContext): void {
   const store: AdmissionStore = new Store()
   ctx.effect(() => () => { store.dispose() }, 'tool-admission: store')
 
-  ctx.slots.inject('main', () => ctx.slots.register({
-    name: 'main',
-    key: PANEL_ID,
-    locale: NS,
-    inject: () => ({ store, getLocale }),
-  }, ToolAdmissionPanel))
+  let disposed = false
+  ctx.effect(() => () => { disposed = true }, 'tool-admission: switcher gate')
 
-  ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({
-    name: 'sidebar.panellist',
-    id: PANEL_ID,
-    order: 40,
-    label: () => t('panel.title'),
-    locale: NS,
-  }, PanelIcon))
+  // 插件卸载时把还在途的探测取消掉；apply 仍在 await，disposed 会挡住注册。
+  const abort = new AbortController()
+  ctx.effect(() => () => { abort.abort() }, 'tool-admission: switcher probe')
 
-  ctx.slots.inject('conversation.input.left', () => ctx.slots.register({
-    name: 'conversation.input.left',
-    id: `${PANEL_ID}.switcher`,
-    order: 10,
-    locale: NS,
-    inject: (sessionId: unknown) => ({ store, sessionId: String(sessionId) }),
-  }, SessionSwitcher))
+  return registerSurfaces({
+    slots: ctx.slots,
+    components: {
+      panel: ToolAdmissionPanel,
+      icon: PanelIcon,
+      switcher: SessionSwitcher,
+    },
+    namespace: NS,
+    title: () => t('panel.title'),
+    panelProps: () => ({ store, getLocale }),
+    switcherProps: (sessionId) => ({ store, sessionId: String(sessionId) }),
+  }, () => probeUi(SWITCHER_PROBE_TIMEOUT_MS, abort.signal), () => disposed)
+    .then(() => undefined)
 }

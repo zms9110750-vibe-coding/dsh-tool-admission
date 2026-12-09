@@ -9,7 +9,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
   canvasCards, globalLevels, lanesOf, levelsFrom, modeVerdict, nextEdge, refsIntoGroup,
-  reaches, resolveEdge, subGroupsOf, subGroupOf, switcherVisible, toolGroupsOf,
+  reaches, resolveEdge, subGroupsOf, subGroupOf, switcherEnabled, switcherVisible, toolGroupsOf,
 } from '../src/client/view.js'
 import type { ConfigView, Snapshot, ToolInfo } from '../src/client/protocol.js'
 
@@ -259,4 +259,18 @@ test('切换器开关：显式 false 才隐藏', () => {
 test('切换器开关：显式 true 保持可见', () => {
   const snapshot = snapshotOf([])
   assert.equal(switcherVisible({ ...snapshot, ui: { showSwitcher: true } }), true)
+})
+
+test('切换器开关的注册判据：探测结果缺失一律按 true 兜底', () => {
+  assert.equal(switcherEnabled(null), true)
+  assert.equal(switcherEnabled(undefined), true)
+  assert.equal(switcherEnabled({}), true)
+  assert.equal(switcherEnabled({ showSwitcher: undefined }), true)
+  assert.equal(switcherEnabled({ showSwitcher: true }), true)
+})
+
+test('切换器开关的注册判据：只有显式 false 才关掉', () => {
+  assert.equal(switcherEnabled({ showSwitcher: false }), false)
+  // 组件的第二道闸与注册判据必须同口径。
+  assert.equal(switcherEnabled({ showSwitcher: false }), switcherVisible({ ...snapshotOf([]), ui: { showSwitcher: false } }))
 })

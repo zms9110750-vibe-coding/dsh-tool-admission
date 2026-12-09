@@ -12,9 +12,7 @@
 import type {
   ApiError, Envelope, PingData, RequestBody, Snapshot, WriteData, WriteRequest,
 } from './protocol.js'
-
-/** 同源、相对文档的端点；末尾没有斜杠，宿主挂在 `/api/tool-admission`。 */
-const ENDPOINT = 'api/tool-admission'
+import { ENDPOINT_PATH } from './protocol.js'
 
 /** 两次 ping 之间的间隔。 */
 const PING_INTERVAL_MS = 2_500
@@ -271,7 +269,7 @@ export class AdmissionStore {
     const controller = new AbortController()
     this.controllers.add(controller)
     try {
-      const response = await fetch(ENDPOINT, {
+      const response = await fetch(ENDPOINT_PATH, {
         method: 'POST',
         credentials: 'same-origin',
         headers: { 'content-type': 'application/json' },
