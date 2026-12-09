@@ -10,7 +10,7 @@
 
 import type { Context } from '@deepseek-ai/cordis'
 import { createToolAdmissionApi } from './api.js'
-import type { BrokenOf, BrokenView, DegradedView, ToolInfo } from './api.js'
+import type { BrokenOf, BrokenView, DegradedView, ToolInfo, UiView } from './api.js'
 import type { GraphHealth, Registry } from './registry.js'
 
 /** Host 侧注册的绝对路径；客户端用去掉前导斜杠的 `api/tool-admission`。 */
@@ -53,6 +53,8 @@ export interface InstallToolAdmissionHttpOptions {
   readonly brokenOf?: BrokenOf
   /** 工具目录；钩子按会话取该会话 agent 的可见工具。缺省时快照标 `toolsUnavailable`。 */
   readonly listTools?: (session?: string) => readonly ToolInfo[]
+  /** 宿主 UI 策略；缺省按 `{ showSwitcher: true }`。 */
+  readonly ui?: UiView
 }
 
 /**
@@ -83,6 +85,7 @@ export function installToolAdmissionHttp(
     ...(options.degraded === undefined ? {} : { degraded: options.degraded }),
     ...(brokenOf === undefined ? {} : { brokenOf }),
     ...(options.listTools === undefined ? {} : { listTools: options.listTools }),
+    ...(options.ui === undefined ? {} : { ui: options.ui }),
     onError: (error) => {
       warn(ctx, error)
     },

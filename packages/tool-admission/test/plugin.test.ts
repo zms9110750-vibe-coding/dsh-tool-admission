@@ -12,6 +12,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import type { AssemblyHost } from '../src/host/plugin.js'
 import {
+  DEFAULT_CONFIG,
   DEFAULT_FALLBACK_MESSAGE,
   SERVICE,
   apply,
@@ -50,7 +51,11 @@ interface FakeHost {
   /** 卸载时按逆序实际跑到的东西。 */
   readonly disposed: string[]
   /** http 半端注册的路由（`connection.fetch.register`）。 */
-  readonly routes: Array<{ path: string; methods: readonly string[] }>
+  readonly routes: Array<{
+    path: string
+    methods: readonly string[]
+    fetch: (request: Request) => Promise<Response>
+  }>
   /** `tools.definitions(scope)` 收到的 scope 参数，按调用顺序。 */
   readonly definitionsScopes: unknown[]
   /** `ctx.inject` 收到的依赖列表。 */
@@ -132,7 +137,11 @@ function fakeHost(options: FakeOptions = {}): FakeHost {
     },
     connection: {
       fetch: {
-        register(route: { path: string; methods: readonly string[] }) {
+        register(route: {
+          path: string
+          methods: readonly string[]
+          fetch: (request: Request) => Promise<Response>
+        }) {
           routes.push(route)
           return async () => {}
         },
@@ -167,8 +176,17 @@ function fakeHost(options: FakeOptions = {}): FakeHost {
     definitionsScopes,
     deps: () => injected.map((item) => item.deps),
     async activate() {
-      for (const item of injected) item.run()
-      await Promise.all(pending)
+      // 装配过程中还会再注册注入（http 半端等 `connection`），所以跑到不再新增为止。
+      let index = 0
+      for (;;) {
+        while (index < injected.length) {
+          const item = injected[index]
+          index += 1
+          item?.run()
+        }
+        if (pending.length === 0) return
+        await Promise.all(pending.splice(0))
+      }
     },
     async unload() {
       for (const registration of [...registrations].reverse()) {
@@ -230,7 +248,7 @@ function writeBrokenRepository(events: string[]): ToolAdmissionRepository {
 
 test('apply 先等 storageDomain：服务没到之前不注册拦截、不开服务', async () => {
   const fake = fakeHost()
-  apply(asHost(fake.host), { fallbackMessage: DEFAULT_FALLBACK_MESSAGE })
+  apply(asHost(fake.host), DEFAULT_CONFIG)
 
   assert.deepEqual(fake.deps(), [['storageDomain']], '只等 storageDomain，且不写进模块级 inject')
   assert.equal(fake.record.hook, undefined, '依赖没到不该挂主闸')
@@ -256,7 +274,7 @@ test('装配顺序与卸载逆序：先摘闸、再撤服务、最后关库', as
     events.push('close')
   }
 
-  await assemble(asHost(fake.host), { fallbackMessage: '兜底' }, {
+  await assemble(asHost(fake.host), { ...DEFAULT_CONFIG, fallbackMessage: '兜底' }, {
     openRepository: async () => repository,
   })
 
@@ -305,7 +323,7 @@ test('装配顺序与卸载逆序：先摘闸、再撤服务、最后关库', as
 
 test('pre-execute 与 guard 共用同一份判定，sessionId 缺失时按组默认判', async () => {
   const fake = fakeHost()
-  await assemble(asHost(fake.host), { fallbackMessage: DEFAULT_FALLBACK_MESSAGE }, {
+  await assemble(asHost(fake.host), DEFAULT_CONFIG, {
     openRepository: async () => createRepository(new MemoryPersistence(), { degraded: false }),
   })
 
@@ -359,7 +377,7 @@ test('checkerOf 的两个接口给出同一份结果', async () => {
 
 test('存储域打不开：照挂拦截，服务透出降级，且只 warn 一次', async () => {
   const fake = fakeHost() // storageDomain.open 抛错 → openToolAdmissionDomain 退回内存
-  apply(asHost(fake.host), { fallbackMessage: DEFAULT_FALLBACK_MESSAGE })
+  apply(asHost(fake.host), DEFAULT_CONFIG)
   await fake.activate()
 
   assert.ok(fake.record.hook, '降级不影响拦截')
@@ -377,7 +395,7 @@ test('ready 失败：丢掉坏 repository、换内存重开，仍挂拦截并标
   const events: string[] = []
   const broken = writeBrokenRepository(events)
 
-  await assemble(asHost(fake.host), { fallbackMessage: DEFAULT_FALLBACK_MESSAGE }, {
+  await assemble(asHost(fake.host), DEFAULT_CONFIG, {
     openRepository: async () => broken,
   })
 
@@ -392,7 +410,7 @@ test('ready 失败：丢掉坏 repository、换内存重开，仍挂拦截并标
 
 test('降级后判定照常工作：内存里的配置也能拦', async () => {
   const fake = fakeHost()
-  apply(asHost(fake.host), { fallbackMessage: DEFAULT_FALLBACK_MESSAGE })
+  apply(asHost(fake.host), DEFAULT_CONFIG)
   await fake.activate()
 
   const service = fake.record.service!
@@ -425,7 +443,7 @@ test('编辑会话里豁免 config_view / config_edit，普通会话与无会话
 
 test('豁免读的是 edit 的会话标记：没标记的会话仍然被拦', async () => {
   const fake = fakeHost()
-  await assemble(asHost(fake.host), { fallbackMessage: DEFAULT_FALLBACK_MESSAGE }, {
+  await assemble(asHost(fake.host), DEFAULT_CONFIG, {
     openRepository: async () => createRepository(new MemoryPersistence(), { degraded: false }),
   })
 
@@ -455,7 +473,7 @@ test('豁免读的是 edit 的会话标记：没标记的会话仍然被拦', as
 
 test('装配装一次 HTTP 路由，并把 degraded 与 listTools 交给 http 半端', async () => {
   const fake = fakeHost({ tools: [{ name: 'bash', description: '跑命令' }] })
-  await assemble(asHost(fake.host), { fallbackMessage: DEFAULT_FALLBACK_MESSAGE }, {
+  await assemble(asHost(fake.host), DEFAULT_CONFIG, {
     openRepository: async () =>
       createRepository(new MemoryPersistence(), { degraded: true, degradedReason: '磁盘满' }),
   })
@@ -564,9 +582,16 @@ test('mcpServerOf 只认 mcp__<server>__<tool> 的前缀', () => {
 
 // ── 6. Config ────────────────────────────────────────────────────────────
 
-test('Config 兜底话术默认取引擎口径，显式给则覆盖', () => {
-  assert.deepEqual(Config.parse({}), { fallbackMessage: DEFAULT_FALLBACK_MESSAGE })
-  assert.deepEqual(Config.parse({ fallbackMessage: '自定义' }), { fallbackMessage: '自定义' })
+test('Config 兜底话术与切换器默认取引擎口径，显式给则覆盖', () => {
+  assert.deepEqual(Config.parse({}), DEFAULT_CONFIG)
+  assert.deepEqual(Config.parse({ fallbackMessage: '自定义' }), {
+    fallbackMessage: '自定义',
+    showSwitcher: true,
+  })
+  assert.deepEqual(Config.parse({ showSwitcher: false }), {
+    fallbackMessage: DEFAULT_FALLBACK_MESSAGE,
+    showSwitcher: false,
+  })
 })
 
 /**
@@ -582,15 +607,68 @@ test('Config 的 Standard Schema 入口：undefined 也返回默认值，不是�
   // 行上没有 config 键：cordis 传 undefined 进来，没有外层 .default 就是 invalid_type。
   const missing = standardValidate(undefined)
   assert.ok(!('issues' in missing), `undefined 不该产生 issues：${JSON.stringify(missing)}`)
-  assert.deepEqual(missing, { value: { fallbackMessage: DEFAULT_FALLBACK_MESSAGE } })
+  assert.deepEqual(missing, { value: DEFAULT_CONFIG })
 })
 
 test('Config 的 Standard Schema 入口：空对象、显式覆盖都过校验且没有 issues', () => {
   const empty = standardValidate({})
   assert.ok(!('issues' in empty), `{} 不该产生 issues：${JSON.stringify(empty)}`)
-  assert.deepEqual(empty, { value: { fallbackMessage: DEFAULT_FALLBACK_MESSAGE } })
+  assert.deepEqual(empty, { value: DEFAULT_CONFIG })
 
   const custom = standardValidate({ fallbackMessage: '自定义' })
   assert.ok(!('issues' in custom), `显式值不该产生 issues：${JSON.stringify(custom)}`)
-  assert.deepEqual(custom, { value: { fallbackMessage: '自定义' } })
+  assert.deepEqual(custom, { value: { fallbackMessage: '自定义', showSwitcher: true } })
+})
+
+test('Config 的 Standard Schema 入口：显式 showSwitcher=false 生效，另一项仍取默认', () => {
+  const off = standardValidate({ showSwitcher: false })
+  assert.ok(!('issues' in off), `显式 showSwitcher 不该产生 issues：${JSON.stringify(off)}`)
+  assert.deepEqual(off, { value: { fallbackMessage: DEFAULT_FALLBACK_MESSAGE, showSwitcher: false } })
+})
+
+// ── 7. 快照里的 UI 策略 ──────────────────────────────────────────────────
+
+test('快照 ui：选项缺省时 showSwitcher 为 true（既有部署行为不变）', async () => {
+  const registry = await Registry.open(createRepository(new MemoryPersistence(), { degraded: false }))
+  const api = createToolAdmissionApi({ registry, getRevision: () => 1 })
+
+  const snapshot = (await (await api(post({ op: 'snapshot' }))).json()) as {
+    data: { ui: { showSwitcher: boolean } }
+  }
+  assert.deepEqual(snapshot.data.ui, { showSwitcher: true })
+})
+
+test('快照 ui：显式 false 时 snapshot 与 op:"tools" 的回包都带 false', async () => {
+  const registry = await Registry.open(createRepository(new MemoryPersistence(), { degraded: false }))
+  const api = createToolAdmissionApi({
+    registry,
+    getRevision: () => 1,
+    ui: { showSwitcher: false },
+  })
+
+  const snapshot = (await (await api(post({ op: 'snapshot' }))).json()) as {
+    data: { ui: { showSwitcher: boolean } }
+  }
+  assert.deepEqual(snapshot.data.ui, { showSwitcher: false })
+
+  const tools = (await (await api(post({ op: 'tools' }))).json()) as {
+    data: { tools: readonly unknown[]; toolsUnavailable: boolean; ui: { showSwitcher: boolean } }
+  }
+  assert.deepEqual(tools.data.ui, { showSwitcher: false }, 'op:"tools" 也带 ui')
+  assert.deepEqual(tools.data.tools, [])
+  assert.equal(tools.data.toolsUnavailable, true)
+})
+
+test('apply 把行配置里的 showSwitcher 透到 HTTP 选项', async () => {
+  const fake = fakeHost({ tools: [{ name: 'bash' }] })
+  apply(asHost(fake.host), { ...DEFAULT_CONFIG, showSwitcher: false })
+  await fake.activate()
+
+  // 路由已注册；从快照回包里看它有没有真的传下去。
+  const route = fake.routes[0]
+  assert.ok(route !== undefined)
+  const body = (await (await route.fetch(post({ op: 'snapshot' }))).json()) as {
+    data: { ui: { showSwitcher: boolean } }
+  }
+  assert.deepEqual(body.data.ui, { showSwitcher: false })
 })

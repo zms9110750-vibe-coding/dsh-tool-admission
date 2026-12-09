@@ -9,7 +9,7 @@ import * as React from 'react'
 import { createPortal } from 'react-dom'
 import type { AdmissionStore } from '../store'
 import type { T } from '../locales'
-import { USER_GROUP } from '../view'
+import { USER_GROUP, switcherVisible } from '../view'
 import { Styles, errorText, useStoreState } from '../ui'
 
 interface SwitcherProps {
@@ -27,7 +27,12 @@ export function SessionSwitcher(props: SwitcherProps): unknown {
   const buttonRef = React.useRef<HTMLElement | null>(null)
   const popRef = React.useRef<HTMLElement | null>(null)
 
-  React.useEffect(() => store.attach(sessionId), [store, sessionId])
+  // 开关关掉之后必须真的 detach：否则一个看不见的消费者会一直 2.5s ping 一次。
+  // 首次挂载时快照还没到，`switcherVisible(null)` 按 true 处理，所以这一趟拉取
+  // 正好用来读到开关本身；读到 false 就退订。
+  const visible = switcherVisible(state.snapshot)
+  React.useEffect(() => (visible ? store.attach(sessionId) : undefined), [store, sessionId, visible])
+  React.useEffect(() => { if (!visible) setOpen(false) }, [visible])
 
   React.useEffect(() => {
     if (!open) return
@@ -46,6 +51,9 @@ export function SessionSwitcher(props: SwitcherProps): unknown {
       document.removeEventListener('keydown', onKeyDown, true)
     }
   }, [open])
+
+  // 开关关掉：不渲染任何东西，且上面的 effect 已经把消费者退掉了。
+  if (!visible) return null
 
   const snapshot = state.snapshot
   const candidates = (snapshot?.candidates ?? []).filter(candidate => candidate.group === USER_GROUP)

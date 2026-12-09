@@ -9,7 +9,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
   canvasCards, globalLevels, lanesOf, levelsFrom, modeVerdict, nextEdge, refsIntoGroup,
-  reaches, resolveEdge, subGroupsOf, subGroupOf, toolGroupsOf,
+  reaches, resolveEdge, subGroupsOf, subGroupOf, switcherVisible, toolGroupsOf,
 } from '../src/client/view.js'
 import type { ConfigView, Snapshot, ToolInfo } from '../src/client/protocol.js'
 
@@ -241,4 +241,21 @@ test('工具分组：没有 mcpServer 的工具不会落进任何 MCP 组', () =
   assert.deepEqual(mcpGroups[0].tools.map(tool => tool.name), ['real'])
   const other = groups.find(group => group.kind === 'other')
   assert.deepEqual(other?.tools.map(tool => tool.name), ['empty', 'plain'])
+})
+
+test('切换器开关：ui 缺失按可见处理（老 Host 行为不变）', () => {
+  const snapshot = snapshotOf([])
+  assert.equal(switcherVisible(snapshot), true)
+  assert.equal(switcherVisible({ ...snapshot, ui: {} }), true)
+  assert.equal(switcherVisible(null), true)
+})
+
+test('切换器开关：显式 false 才隐藏', () => {
+  const snapshot = snapshotOf([])
+  assert.equal(switcherVisible({ ...snapshot, ui: { showSwitcher: false } }), false)
+})
+
+test('切换器开关：显式 true 保持可见', () => {
+  const snapshot = snapshotOf([])
+  assert.equal(switcherVisible({ ...snapshot, ui: { showSwitcher: true } }), true)
 })

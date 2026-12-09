@@ -289,3 +289,14 @@ export function modeVerdict(mode: Mode): Exclude<EdgeState, 'unset'> {
 export function nextEdge(state: EdgeState): EdgeState {
   return state === 'unset' ? 'include' : state === 'include' ? 'exclude' : 'unset'
 }
+
+/**
+ * 输入区切换器要不要显示。
+ *
+ * 只有 Host 显式下发 `ui.showSwitcher === false` 才隐藏；字段缺失（老 Host）、
+ * `ui` 缺失、还没有快照，一律按默认 `true` —— 开关的存在不能改变现有部署的行为。
+ * @param snapshot - 当前快照，未加载时传 null。
+ */
+export function switcherVisible(snapshot: Snapshot | null): boolean {
+  return snapshot?.ui?.showSwitcher !== false
+}

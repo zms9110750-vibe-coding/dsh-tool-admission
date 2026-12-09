@@ -121,6 +121,16 @@ export interface Snapshot {
   readonly toolsScope: 'session' | 'none'
   /** 键为「组/配置」；没有坏图时缺省。 */
   readonly broken?: Readonly<Record<string, BrokenView>>
+  /**
+   * 面板自己的界面开关，来自 Host 行的 `config`。
+   *
+   * 整个字段可缺省：老 Host 不下发时按默认处理（`showSwitcher` 缺省 true），
+   * 行为与没有这个开关时完全一致。
+   */
+  readonly ui?: {
+    /** 是否显示输入区的「工具 ▾」切换器；只有显式 false 才隐藏。 */
+    readonly showSwitcher?: boolean
+  }
 }
 
 export type ApiErrorCode =

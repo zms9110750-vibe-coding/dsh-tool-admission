@@ -12,6 +12,7 @@ export * from './shared/index.js'
 export * from './host/storage.js'
 export * from './host/registry.js'
 export {
+  DEFAULT_CONFIG,
   DEFAULT_FALLBACK_MESSAGE,
   SERVICE,
   apply,
@@ -30,3 +31,4 @@ export type {
   ToolAdmissionService,
   ToolListing,
 } from './host/plugin.js'
+export type { UiView } from './host/api.js'

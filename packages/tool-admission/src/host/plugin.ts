@@ -52,18 +52,30 @@ export const SERVICE = 'toolAdmission'
 export const DEFAULT_FALLBACK_MESSAGE = '本会话不能使用 {tool}，请先问用户。'
 
 /**
- * 主入口的配置。`fallbackMessage` 是配置没写话术时引擎自带的那一段。
+ * 主入口的配置。
  *
- * 外层 `.default` 不能省：patch 里主入口那行没有 `config` 键，cordis 会拿
- * `undefined` 去 `Config['~standard'].validate(...)`，没有这层就是 `invalid_type`
- * 校验失败、整个 entry 不激活（而且它不在 `requiredStartupEntryIds` 里，只在
- * `activationDiagnostic` 留一条 warn）。
+ * - `fallbackMessage`：配置没写话术时引擎自带的那一段；
+ * - `showSwitcher`：输入区那个「工具 ▾」可候选切换器要不要出现。有些部署整套配置都给外部
+ *   mod 用、用户自己不开任何用户配置，切换器永远停在"未启用"，纯噪声。
+ *
+ * 内外两层默认都不能省：patch 里主入口那行没有 `config` 键时，cordis 会拿 `undefined` 去
+ * `Config['~standard'].validate(...)`，只有内层 `.default` 的话会 `invalid_type` 校验失败、
+ * 整个 entry 不激活（且它不在 `requiredStartupEntryIds` 里，只在 `activationDiagnostic` 留一条 warn）。
  */
 export const Config = z
-  .object({ fallbackMessage: z.string().default(DEFAULT_FALLBACK_MESSAGE) })
-  .default({ fallbackMessage: DEFAULT_FALLBACK_MESSAGE })
+  .object({
+    fallbackMessage: z.string().default(DEFAULT_FALLBACK_MESSAGE),
+    showSwitcher: z.boolean().default(true),
+  })
+  .default({ fallbackMessage: DEFAULT_FALLBACK_MESSAGE, showSwitcher: true })
 
 export type PluginConfig = z.infer<typeof Config>
+
+/** 一份完整的默认配置；测试与直接调用 `apply` 的消费方共用，免得逐处手写。 */
+export const DEFAULT_CONFIG: PluginConfig = {
+  fallbackMessage: DEFAULT_FALLBACK_MESSAGE,
+  showSwitcher: true,
+}
 
 /**
  * 主入口声明的依赖只有 `tools`。
@@ -186,7 +198,7 @@ const EDIT_EXEMPT_TOOLS: ReadonlySet<string> = new Set(['config_view', 'config_e
  */
 export function apply(
   ctx: AssemblyHost,
-  config: PluginConfig = { fallbackMessage: DEFAULT_FALLBACK_MESSAGE },
+  config: PluginConfig = DEFAULT_CONFIG,
 ): void {
   let fiber: unknown
   try {
@@ -268,6 +280,9 @@ export async function assemble(
     try {
       installToolAdmissionHttp(ctx as unknown as Context, registry, {
         degraded,
+        // 行配置没法下发到浏览器（boot 行只带 inject/external/immediately），
+        // 所以 UI 开关由这里读配置、经快照告诉面板。
+        ui: { showSwitcher: config.showSwitcher },
         listTools: listToolsOf(ctx),
       })
     } catch (error) {

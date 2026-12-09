@@ -38,6 +38,17 @@ export interface DegradedView {
   readonly detail?: string
 }
 
+/**
+ * 宿主侧的 UI 策略（准入数据之外的东西单独成组，不混进 `groups`/`configs`/`tools`）。
+ *
+ * `showSwitcher` 是输入区那个「工具 ▾」可候选切换器的开关：有些部署整套配置都给外部 mod 用、
+ * 用户自己不开任何用户配置，切换器永远停在"未启用"。浏览器侧拿不到行配置（boot 行只有
+ * inject/external/immediately），所以这个值只能由宿主读行配置、经快照下发。
+ */
+export interface UiView {
+  readonly showSwitcher: boolean
+}
+
 /** 一张图坏在哪；与注册表的坏图试算同形，由 `brokenOf` 钩子注入。 */
 export interface BrokenView {
   readonly reason: 'cycle' | 'same-level-conflict'
@@ -104,6 +115,8 @@ export interface Snapshot {
   readonly toolsUnavailable: boolean
   /** 这次列的是谁的视角：当前会话的 agent，或"没有视角"（不做全局兜底）。 */
   readonly toolsScope: 'session' | 'none'
+  /** 宿主 UI 策略；面板据此决定显示什么（不是准入数据）。 */
+  readonly ui: UiView
   /** 坏图视图，键为「组/配置」；没有坏图或未提供 `brokenOf` 时缺省。 */
   readonly broken?: Readonly<Record<string, BrokenView>>
 }
@@ -144,11 +157,12 @@ export interface ToolAdmissionApiOptions {
   readonly degraded?: DegradedView
   /** 坏图判定；缺省时快照不带 `broken`。 */
   readonly brokenOf?: BrokenOf
-  /**
-   * 工具目录；缺省时 `tools` 为空、`toolsUnavailable` 为真。
+  /** 工具目录；缺省时 `tools` 为空、`toolsUnavailable` 为真。
    * 入参是快照请求里的 `session`（可能没有）：钩子据此取该会话的 agent 作用域。
    */
   readonly listTools?: (session?: string) => readonly ToolInfo[]
+  /** 宿主 UI 策略；缺省按 `{ showSwitcher: true }`（保持既有部署行为不变）。 */
+  readonly ui?: UiView
   /** 内部错误留痕；不改变响应内容。 */
   readonly onError?: (error: unknown) => void
 }
@@ -371,6 +385,8 @@ export function createToolAdmissionApi(
   options: ToolAdmissionApiOptions,
 ): (request: Request) => Promise<Response> {
   const degraded = options.degraded ?? { active: false }
+  // 默认值在这里给：options.ui 必须可选，既有的调用方与测试不必被迫补字段。
+  const ui = options.ui ?? { showSwitcher: true }
 
   return async (request) => {
     try {
@@ -431,13 +447,14 @@ export function createToolAdmissionApi(
 
       switch (parsed.data.op) {
         case 'snapshot':
-          return ok(buildSnapshot(options, degraded, parsed.data.session))
+          return ok(buildSnapshot(options, degraded, ui, parsed.data.session))
         case 'ping':
           return ok({ revision: options.getRevision(), changed: options.getRevision() !== parsed.data.revision })
         case 'tools':
-          return ok(readTools(options, parsed.data.session))
+          // `ui` 包在 case 里：它不属于工具目录本身，不塞进 readTools 的返回。
+          return ok({ ...readTools(options, parsed.data.session), ui })
         default:
-          return await handleWrite(options, degraded, parsed.data)
+          return await handleWrite(options, degraded, ui, parsed.data)
       }
     } catch (error) {
       options.onError?.(error)
@@ -455,6 +472,7 @@ export function createToolAdmissionApi(
 async function handleWrite(
   options: ToolAdmissionApiOptions,
   degraded: DegradedView,
+  ui: UiView,
   request: WriteInput,
 ): Promise<Response> {
   const context = writeContext(request)
@@ -477,7 +495,7 @@ async function handleWrite(
           ...(request.listed === undefined ? {} : { listed: request.listed }),
         })
         return ok({
-          snapshot: buildSnapshot(options, degraded, request.session),
+          snapshot: buildSnapshot(options, degraded, ui, request.session),
           created: result.created,
           key: result.key,
         })
@@ -549,7 +567,7 @@ async function handleWrite(
         })
         break
     }
-    return ok({ snapshot: buildSnapshot(options, degraded, request.session) })
+    return ok({ snapshot: buildSnapshot(options, degraded, ui, request.session) })
   } catch (error) {
     const mapped = mapRegistryError(error, context)
     // 只有服务端故障值得留痕；用户输入错误（400/409）是正常路径。
@@ -584,6 +602,7 @@ function writeContext(request: WriteInput): { group?: string; name?: string; tar
 function buildSnapshot(
   options: ToolAdmissionApiOptions,
   degraded: DegradedView,
+  ui: UiView,
   session: string | undefined,
 ): Snapshot {
   const configs = options.registry.listConfigs()
@@ -601,6 +620,7 @@ function buildSnapshot(
     tools: tools.tools,
     toolsUnavailable: tools.toolsUnavailable,
     toolsScope: tools.toolsScope,
+    ui,
     ...(broken === undefined ? {} : { broken }),
   }
 }

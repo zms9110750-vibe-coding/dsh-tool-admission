@@ -35,6 +35,10 @@
     - id: tool-admission
       name: 'dsh-tool-admission'
       inject: ['tools']
+      # 显式写出默认值，等于把「有这么一个开关」记在 patch 上；写 false 才隐藏
+      # 输入区那个「工具 ▾」切换器（面板与侧栏入口不受影响）。
+      config:
+        showSwitcher: true
 
     - id: preset-tool-admission-config-edit
       name: '@deepseek-ai/dsh-agent-preset'
