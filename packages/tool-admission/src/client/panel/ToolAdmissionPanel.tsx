@@ -8,7 +8,7 @@
 import * as React from 'react'
 import type { AdmissionStore } from '../store'
 import type { T } from '../locales'
-import { Button, Styles, errorText, useStoreState } from '../ui'
+import { Button, errorText, useStoreState } from '../ui'
 import { LeftPane } from './LeftPane'
 import { MiddlePane } from './MiddlePane'
 import { RightPane } from './RightPane'
@@ -159,7 +159,6 @@ export function ToolAdmissionPanel(props: PanelProps): unknown {
   }
 
   return React.createElement('div', { className: 'ta-root' },
-    React.createElement(Styles, null),
     React.createElement('div', { className: 'ta-head' },
       React.createElement('span', { className: 'ta-title' }, t('panel.title')),
       React.createElement('span', { className: 'ta-sub' }, t('panel.subtitle')),

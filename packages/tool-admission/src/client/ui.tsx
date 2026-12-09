@@ -1,20 +1,17 @@
 /**
- * 通用小件与渲染期工具：样式元素、按钮、开关、错误文案、store 订阅。
+ * 通用小件与渲染期工具：按钮、开关、错误文案、store 订阅。
  *
- * 这些控件是手写的 —— 宿主不给客户端插件提供 primitives 包，颜色与尺寸按宿主
- * 的 `--dsw-alias-*` 与同一页面上的既有控件对齐。
+ * 这些控件是手写的 —— 宿主不给客户端插件提供 primitives 包，颜色与尺寸按宿主的
+ * `--dsw-alias-*` 与同一页面上的既有控件对齐。
+ *
+ * 样式不在这里：它由 `apply` 调 `styles.ts` 的 `injectStyles()` 一次性装进
+ * `document.head`，不随组件渲染进聊天栏的 DOM。
  */
 
 import * as React from 'react'
 import type { ApiError } from './protocol'
 import type { AdmissionStore, StoreState } from './store'
 import type { T } from './locales'
-import { STYLES } from './styles'
-
-/** 插入本插件样式的元素；卸载即随元素移除。 */
-export function Styles(): unknown {
-  return React.createElement('style', { 'data-tool-admission': '' }, STYLES)
-}
 
 /** 订阅 store；任何变化都重渲染（面板很小，不做选择器）。 */
 export function useStoreState(store: AdmissionStore): StoreState {

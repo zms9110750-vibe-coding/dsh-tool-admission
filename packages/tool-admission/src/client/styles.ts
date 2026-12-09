@@ -1,5 +1,12 @@
 /**
- * 面板样式，作为 React 元素渲染（挂载时插入、卸载时随元素消失）。
+ * 面板与切换器的全部样式，以及把它们装进页面的那一次注入。
+ *
+ * `apply` 时调用一次 `injectStyles()`：`<style>` 落在 `document.head`，整个插件
+ * 共用一份（面板与切换器不各注一次），卸载时由返回的释放函数移除。
+ *
+ * **不在组件里渲染 `<style>`**：那会往聊天栏的槽位容器里多塞一个非按钮子节点，
+ * 改变 `:first-child`、`childElementCount` 这类宿主可见的 DOM 形状（实测 360
+ * 浏览器里出现弹层错位）。
  *
  * 不引 `@deepseek-ai/dsh-client-ui-primitives`（未随安装附带，且平台明令禁止
  * 把别的 Client 包当模块加载），也不走 CSS Modules（要多一套构建插件）。
@@ -12,8 +19,8 @@ export const STYLES = `
   padding: 16px 20px 12px; gap: 12px; color: var(--dsw-alias-label-primary);
   font: inherit; font-size: 13px;
 }
-.ta-root *, .ta-switcher-root * { box-sizing: border-box; }
-.ta-root button, .ta-switcher-root button { font: inherit; color: inherit; }
+.ta-root * { box-sizing: border-box; }
+.ta-root button { font: inherit; color: inherit; }
 
 .ta-head { display: flex; align-items: baseline; gap: 12px; flex: none; }
 .ta-title { font-size: 20px; font-weight: 650; line-height: 1.2; }
@@ -242,7 +249,11 @@ export const STYLES = `
 .ta-error { font-size: 11px; color: var(--dsw-alias-state-error-primary); }
 
 /* ── 切换器 ───────────────────────────────────────────────────────────── */
-.ta-switcher { position: relative; display: inline-flex; }
+/* 不给后代做定位上下文：popover 走 createPortal(document.body) + position: fixed
+   + 显式像素坐标，父级是不是 positioned 与它无关（fixed 的包含块是视口）。
+   flex: none 让我们不参与输入区那一行的收缩，免得挤动权限/计划这些兄弟。
+   另外别给这里加 transform/filter/contain —— 那才真会劫持 fixed 的包含块。 */
+.ta-switcher { flex: none; display: inline-flex; }
 .ta-sw-btn {
   display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px;
   border-radius: 7px; cursor: pointer; font-size: 12px; max-width: 240px;
@@ -273,3 +284,47 @@ export const STYLES = `
 .ta-sw-empty-hint { font-size: 11px; color: var(--dsw-alias-label-tertiary); }
 .ta-sw-error { padding: 6px 8px; font-size: 11px; color: var(--dsw-alias-state-error-primary); }
 `
+
+/** `document.head` 里那个 `<style>` 的标记属性；也是真机验收的查询条件。 */
+const STYLE_ATTRIBUTE = 'data-tool-admission'
+
+/** 已插入的那个 `<style>`：全插件唯一，面板与切换器共用。 */
+let sheet: HTMLStyleElement | null = null
+
+/** 当前持有者数量；最后一个释放者负责把元素摘掉。 */
+let holders = 0
+
+/**
+ * 把本插件的样式装进 `document.head`，返回释放函数。
+ *
+ * 幂等：重复调用只增加持有计数，不会插第二份；释放函数本身也可以重复调用。
+ * 在 `apply` 里用 `ctx.effect(() => injectStyles())` 包一次，插件卸载即清理。
+ * 若 head 里已有一份（热重载留下的孤儿），直接收养它，不重复插。
+ * @param doc - 目标文档；只为将来单测留口，运行时永远用默认值。
+ * @returns 释放这一次持有的函数。
+ */
+export function injectStyles(doc: Document = document): () => void {
+  if (sheet === null) {
+    const existing = doc.head.querySelector<HTMLStyleElement>(`style[${STYLE_ATTRIBUTE}]`)
+    if (existing !== null) {
+      sheet = existing
+    } else {
+      const element = doc.createElement('style')
+      element.setAttribute(STYLE_ATTRIBUTE, '')
+      element.textContent = STYLES
+      doc.head.appendChild(element)
+      sheet = element
+    }
+  }
+  holders += 1
+
+  let released = false
+  return () => {
+    if (released) return
+    released = true
+    holders -= 1
+    if (holders > 0) return
+    sheet?.remove()
+    sheet = null
+  }
+}

@@ -10,7 +10,7 @@ import { createPortal } from 'react-dom'
 import type { AdmissionStore } from '../store'
 import type { T } from '../locales'
 import { USER_GROUP, switcherVisible } from '../view'
-import { Styles, errorText, useStoreState } from '../ui'
+import { errorText, useStoreState } from '../ui'
 
 interface SwitcherProps {
   readonly t: T
@@ -129,7 +129,6 @@ export function SessionSwitcher(props: SwitcherProps): unknown {
     : null
 
   return React.createElement('span', { className: 'ta-switcher' },
-    React.createElement(Styles, null),
     React.createElement('button', {
       type: 'button',
       ref: (element: HTMLElement | null) => { buttonRef.current = element },

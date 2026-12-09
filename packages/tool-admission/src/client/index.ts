@@ -24,6 +24,7 @@
 
 import type { AdmissionStore } from './store'
 import { AdmissionStore as Store } from './store'
+import { injectStyles } from './styles'
 import { NS, en, zh } from './locales'
 import type { T } from './locales'
 import type { SlotsService } from './surfaces'
@@ -64,6 +65,10 @@ export interface ClientContext {
  */
 export function apply(ctx: ClientContext): Promise<void> {
   ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'tool-admission: dictionaries')
+
+  // 样式先落地：下面 registerPanels 是同步注册，组件首帧就得有样式。只有这一处
+  // 注入，面板与切换器共用同一份 `<style>`（在 head，不在聊天栏里）；卸载即移除。
+  ctx.effect(() => injectStyles(), 'tool-admission: styles')
 
   const t = ctx.locale.bind(NS)
   const getLocale = (): string => ctx.locale.getLocale().active
