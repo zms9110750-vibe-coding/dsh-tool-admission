@@ -1,16 +1,25 @@
 /**
- * 主入口的装配：存储域 → 注册表 → 拦截 → 服务，一条线接完。
+ * 主入口的装配：**挂 SQLite 后端** → 存储域 → 注册表 → 拦截 → 服务，一条线接完。
  *
- * 三条硬约束：
+ * 四条硬约束：
  *
- * 1. `storageDomain` **不写进 `inject`**。`storage-domain` 行要等 `storageBackend.sqlite`，
+ * 0. **SQLite 后端由本插件在运行时挂载，不再占一条 patch 行。** 独立行会出现在插件页的
+ *    「包含的组件」里（子路径没有 locale/icon，显示名回落成模块 `name`），还带一个能单独
+ *    关掉的开关——关掉它 `storage.backend.sqlite` 就不存在，`storage-domain` 永远等不到，
+ *    整个准入静默不装配。内挂之后这两件事一起消失。
+ *    挂载必须是**动态 import**：静态 import 会把 `node:sqlite` 拉进主入口，后端坏了就变成
+ *    整个准入插件加载失败；动态 import + try/catch 才能做到"只丢后端，不连累准入"。
+ * 1. `storageDomain` **不写进 `inject`**。`storage-domain` 行要等 `storage.backend.sqlite`，
  *    sqlite 一旦加载失败它就永不激活；写进 `inject` 会让整个准入插件跟着死掉。
  *    所以用 `ctx.inject(['storageDomain'], ...)`：服务到了才装配，不到就等于没装插件（fail-open）。
+ *    代价是"不到"时没有任何东西可表态，只能靠 `watchStorageDomain` 延迟补一条 warn。
  * 2. `Registry.open` 的 `ready` 必须在挂拦截之前等到：`ready` 失败是存储写失败，
  *    不能让一个"还没初始化完"的注册表对外表态；失败了换内存再来一次，别升级成"工具全开"。
  * 3. 注册顺序就是卸载的逆序（cordis 的 disposer 逆序执行）：先摘闸、再撤服务、最后关库。
  */
 
+import { homedir } from 'node:os'
+import { join, resolve } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import type { DomainFacility } from '@deepseek-ai/dsh-storage-domain'
 import { z } from 'zod'
@@ -57,6 +66,9 @@ export const DEFAULT_FALLBACK_MESSAGE = '本会话不能使用 {tool}，请先�
  * - `fallbackMessage`：配置没写话术时引擎自带的那一段；
  * - `showSwitcher`：输入区那个「工具 ▾」可候选切换器要不要出现。有些部署整套配置都给外部
  *   mod 用、用户自己不开任何用户配置，切换器永远停在"未启用"，纯噪声。
+ * - `databasePath`：SQLite 库文件路径。缺省时按宿主 home 规则算（见 `defaultDatabasePath`），
+ *   与旧 patch 行的 `dshHomePath('tool-admission','admission.db')` 是同一个文件，老用户的库
+ *   不会因为这次改造而"失联"。
  *
  * 内外两层默认都不能省：patch 里主入口那行没有 `config` 键时，cordis 会拿 `undefined` 去
  * `Config['~standard'].validate(...)`，只有内层 `.default` 的话会 `invalid_type` 校验失败、
@@ -66,6 +78,7 @@ export const Config = z
   .object({
     fallbackMessage: z.string().default(DEFAULT_FALLBACK_MESSAGE),
     showSwitcher: z.boolean().default(true),
+    databasePath: z.string().optional(),
   })
   .default({ fallbackMessage: DEFAULT_FALLBACK_MESSAGE, showSwitcher: true })
 
@@ -75,6 +88,46 @@ export type PluginConfig = z.infer<typeof Config>
 export const DEFAULT_CONFIG: PluginConfig = {
   fallbackMessage: DEFAULT_FALLBACK_MESSAGE,
   showSwitcher: true,
+}
+
+/**
+ * 数据库文件相对宿主 home 的位置。与旧 patch 行的
+ * `dshHomePath('tool-admission', 'admission.db')` 逐段一致。
+ */
+export const DATABASE_SEGMENTS = ['tool-admission', 'admission.db'] as const
+
+/**
+ * `storageDomain` 迟迟不出现时补一条 warn 的延迟。
+ *
+ * 装配是 fail-open 的：服务不到就什么都不装、工具全开放，而这条路径上原本**没有任何输出**。
+ * 启动 10 秒后绝大多数宿主都已经挂完，此时还没到就是真的不会到了。
+ */
+export const MISSING_SERVICE_WARN_MS = 10_000
+
+/** `@deepseek-ai/dsh-storage-sqlite` 的插件形状；只声明运行时真正用到的那几个成员。 */
+export interface StorageBackendPlugin {
+  apply(ctx: any, config: any): unknown
+  readonly inject?: readonly string[] | Record<string, unknown>
+  readonly name?: string
+  readonly Config?: unknown
+}
+
+/**
+ * 后端挂载的失败记录。
+ *
+ * 单独拎出来是因为后端挂在 `storage` 的子 fiber 上、而服务开在 `storageDomain` 的子 fiber 上：
+ * 后端挂了 domain 就永远不激活，装配根本不跑，没有任何对象能承载"降级原因"。
+ * 所以先记在这里，由 `watchStorageDomain` 那条 warn 带出去。
+ */
+export interface BackendMountState {
+  /** 第一条失败原因；后面的失败不覆盖第一条（先坏的才是根因）。 */
+  failure?: string
+}
+
+/** `apply` 的可注入点；只为单测留，别往外扩。 */
+export interface ApplyDeps {
+  /** 加载后端插件模块。缺省是动态 `import('@deepseek-ai/dsh-storage-sqlite')`。 */
+  readonly loadBackend?: () => Promise<StorageBackendPlugin>
 }
 
 /**
@@ -154,11 +207,16 @@ export interface AssemblyHost {
   provide(name: string, value: unknown): () => void
   /** 监听事件。 */
   on(...args: any[]): () => void
-  /** 依赖到货后再装配：`storageDomain` 就是靠它，而不是靠模块级 `inject`。 */
-  inject(deps: readonly ['storageDomain'], callback: (scope: AssemblyHost) => unknown): unknown
+  /** 依赖到货后再执行：`storageDomain` 与 SQLite 后端都靠它，而不是靠模块级 `inject`。 */
+  inject(deps: readonly string[], callback: (scope: AssemblyHost) => unknown): unknown
+  /**
+   * 在当前 fiber 下挂一个子插件（`ctx.plugin`）。子 fiber 的生命周期是父 fiber 的一个
+   * effect（cordis `fiber.ts:369`），所以随本插件一起上下；SQLite 后端走这条路。
+   */
+  plugin(plugin: unknown, config?: unknown): unknown
   /** 宿主日志；只用 `warn`。 */
   logger(name: string): { warn(message: string, ...args: unknown[]): void }
-  /** 读一个服务（cordis 的 `ctx.get`）。装配层只用它取 `agents`。 */
+  /** 读一个服务（cordis 的 `ctx.get`）。装配层用它取 `agents`、`dshHomePath`、后端服务。 */
   get(name: string): unknown
   /** 发 `tool-admission/changed`。 */
   emit(event: 'tool-admission/changed', change: unknown): void
@@ -193,25 +251,223 @@ const EDIT_EXEMPT_TOOLS: ReadonlySet<string> = new Set(['config_view', 'config_e
 /**
  * 主入口。
  *
- * 同步返回、不等任何 I/O：真正的装配挂在 `ctx.inject(['storageDomain'])` 的子 fiber 上，
- * 存储域可用就装，不可用就什么都不做（工具不受限、服务不出现，属于有意的 fail-open）。
+ * 同步返回、不等任何 I/O：SQLite 后端挂在 `ctx.inject(['storage'])` 上，真正的装配挂在
+ * `ctx.inject(['storageDomain'])` 上。存储域可用就装，不可用就什么都不做（工具不受限、
+ * 服务不出现，属于有意的 fail-open）。
+ *
+ * 两个 inject 各自独立：`storage` 挂后端、`storageDomain` 装配。顺序按依赖方向写——
+ * 先有提供者，再有消费者；后端挂上了，等待中的 domain 才可能在同一轮判定里被翻成 active。
  */
 export function apply(
   ctx: AssemblyHost,
   config: PluginConfig = DEFAULT_CONFIG,
+  deps: ApplyDeps = {},
 ): void {
+  const state: BackendMountState = {}
+  mountStorageBackend(ctx, config, deps, state)
+
   let fiber: unknown
   try {
     fiber = ctx.inject(['storageDomain'], (scope) => assemble(scope, config))
   } catch (error) {
     // 连依赖都挂不上（fiber 已卸载之类）：不装就是不限制，记一笔就够。
     warn(ctx, 'cannot wait for storageDomain; tool admission stays inactive', error)
+    state.failure ??= `cannot wait for storageDomain: ${describeError(error)}`
+  }
+  if (fiber !== undefined) {
+    // 装配失败不能让 rejection 变成无人接收的异常；挂不上拦截本身就是 fail-open。
+    void Promise.resolve(fiber as PromiseLike<unknown>).catch((error: unknown) => {
+      warn(ctx, 'tool admission failed to assemble; tools are not restricted', error)
+    })
+  }
+
+  // fail-open 的代价是"什么都没发生"，这里把它变成一条看得见的日志。
+  watchStorageDomain(ctx, state)
+}
+
+/**
+ * 把 SQLite 后端挂进本插件。
+ *
+ * 边界很清楚：**这一整段失败都只丢后端，不影响准入插件本身**。后端没挂上 → `storage-domain`
+ * 继续等 `storage.backend.sqlite` → 我们的 `ctx.inject(['storageDomain'])` 不回调 → 准入不装配。
+ * 这条链一样是静默的，所以失败原因要记进 `state.failure`，交给 `watchStorageDomain` 报出来。
+ *
+ * @param ctx - 宿主上下文。
+ * @param config - 主入口配置（`databasePath` 直接透给后端）。
+ * @param deps - 可注入的模块加载器（单测用）。
+ * @param state - 失败记录，与看门狗共享。
+ * @returns `ctx.inject` 的 fiber；宿主实现不同则可能是 `undefined`。
+ */
+export function mountStorageBackend(
+  ctx: AssemblyHost,
+  config: PluginConfig,
+  deps: ApplyDeps = {},
+  state: BackendMountState = {},
+): unknown {
+  try {
+    const fiber = ctx.inject(['storage'], (scope) => startStorageBackend(scope, config, deps, state))
+    // 后端 fiber 自己失败时 cordis 只写内部日志（`_reload` 的 logger.error），父插件拿不到；
+    // 这里主动收一下 rejection，把失败变成一条带我们名字的 warn。
+    void Promise.resolve(fiber as PromiseLike<unknown> | undefined).catch((error: unknown) => {
+      state.failure ??= `the sqlite backend fiber failed: ${describeError(error)}`
+      warn(ctx, 'the sqlite backend failed; tool admission stays inactive and every tool is allowed', error)
+    })
+    return fiber
+  } catch (error) {
+    state.failure ??= `cannot wait for storage: ${describeError(error)}`
+    warn(ctx, 'cannot wait for storage; the sqlite backend is not mounted', error)
+    return undefined
+  }
+}
+
+/**
+ * `storage` 到货后真正挂后端的那一步。
+ *
+ * 三道可能失败、都必须原地收住的关口：
+ * 1. **重复挂载守卫**：`storage.backend.sqlite` 已经存在（老 profile 残留一行 `storage-sqlite`，
+ *    或用户自己挂了别的 sqlite 后端）就直接让路。硬挂第二份会 `duplicate-backend` 抛错，
+ *    那等于我们弄坏用户原有配置。
+ * 2. **动态 import**：静态 import 会把 `node:sqlite` 拉进主入口，模块缺失/不可用会连累整个准入。
+ * 3. **`ctx.plugin` 本身抛**（形状不认识、fiber 已卸载）：不能让异常穿出注入回调，
+ *    否则父 fiber 直接 FAILED。
+ */
+async function startStorageBackend(
+  scope: AssemblyHost,
+  config: PluginConfig,
+  deps: ApplyDeps,
+  state: BackendMountState,
+): Promise<void> {
+  if (getQuietly(scope, 'storage.backend.sqlite') !== undefined) return
+
+  let backend: StorageBackendPlugin
+  try {
+    backend = await (deps.loadBackend ?? loadSqliteBackend)()
+  } catch (error) {
+    state.failure ??= `the sqlite backend module could not be loaded: ${describeError(error)}`
+    warn(scope, 'the sqlite backend module could not be loaded; tool admission stays inactive', error)
     return
   }
-  // 装配失败不能让 rejection 变成无人接收的异常；挂不上拦截本身就是 fail-open。
-  void Promise.resolve(fiber as PromiseLike<unknown>).catch((error: unknown) => {
-    warn(ctx, 'tool admission failed to assemble; tools are not restricted', error)
+
+  // import 会让出事件循环，同一棵树里靠前的旧 `storage-sqlite` 行可能刚刚挂完。
+  // 挂之前再确认一次：宁可不挂，也不要撞 `duplicate-backend` 把别人的后端搞挂。
+  if (getQuietly(scope, 'storage.backend.sqlite') !== undefined) return
+
+  let path: string
+  try {
+    path = config.databasePath ?? defaultDatabasePath(scope)
+  } catch (error) {
+    state.failure ??= `the sqlite database path could not be resolved: ${describeError(error)}`
+    warn(scope, 'the sqlite database path could not be resolved; tool admission stays inactive', error)
+    return
+  }
+
+  let child: unknown
+  try {
+    child = scope.plugin(backend, { path })
+  } catch (error) {
+    state.failure ??= `the sqlite backend could not be mounted: ${describeError(error)}`
+    warn(scope, 'the sqlite backend could not be mounted; tool admission stays inactive', error)
+    return
+  }
+  void Promise.resolve(child as PromiseLike<unknown> | undefined).catch((error: unknown) => {
+    state.failure ??= `the sqlite backend failed to start: ${describeError(error)}`
+    warn(scope, 'the sqlite backend failed to start; tool admission stays inactive', error)
   })
+}
+
+/** 缺省的模块加载：**动态** import，编译后保持 `import()`，不在模块顶层拉 `node:sqlite`。 */
+async function loadSqliteBackend(): Promise<StorageBackendPlugin> {
+  return (await import('@deepseek-ai/dsh-storage-sqlite')) as unknown as StorageBackendPlugin
+}
+
+/**
+ * 算 SQLite 库文件路径：`config.databasePath` 缺省时用这里。
+ *
+ * 优先问宿主：`dshHomePath` 是 `app-boot` 在挂任何插件之前 `ctx.provide` 的**服务**
+ * （`dsh-app-boot/lib/index.js:5298`，root fiber 恒为 ACTIVE，所以任何位置都读得到）。
+ * patch 里的 `!!js dshHomePath(...)` 走的是 Loader 的 `with (ctx)` 求值，插件代码里没有那层，
+ * 只能 `ctx.get`。
+ *
+ * 服务不在时按同一套规则本地算，**不引入 `@deepseek-ai/dsh-home-paths` 依赖**：
+ * `resolve($DSH_HOME 非空 ? $DSH_HOME : ~/.dsh)`（`dsh-home-paths/lib/index.js:83-86, 55-57`），
+ * 再拼 `tool-admission/admission.db`。两处结果逐字节相同，老库不会失联。
+ *
+ * @param host - 宿主上下文；只用到 `get`。
+ * @returns 绝对路径。
+ */
+export function defaultDatabasePath(host: AssemblyHost): string {
+  const home = getQuietly(host, 'dshHomePath')
+  if (typeof home === 'function') {
+    try {
+      const value = (home as (...segments: readonly string[]) => unknown)(...DATABASE_SEGMENTS)
+      if (typeof value === 'string' && value !== '') return value
+    } catch {
+      // 服务坏了就按环境变量算：路径算不出来不该让后端整个起不来。
+    }
+  }
+  return join(resolveDshHome(), ...DATABASE_SEGMENTS)
+}
+
+/** `$DSH_HOME`（去空白后非空）优先，否则 `~/.dsh`；与宿主 `resolveDshHome()` 同规则。 */
+function resolveDshHome(): string {
+  const configured = process.env.DSH_HOME
+  const root = configured !== undefined && configured.trim().length > 0 ? configured : join(homedir(), '.dsh')
+  return resolve(expandHomePath(root))
+}
+
+/** `~` / `~/x` / `~\x` 展开；其他原样返回（宿主 `expandHomePath` 的等价实现）。 */
+function expandHomePath(path: string): string {
+  if (path === '~') return homedir()
+  if (path.startsWith('~/') || path.startsWith('~\\')) return join(homedir(), path.slice(2))
+  return path
+}
+
+/**
+ * `storageDomain` 若始终没出现，延迟补一条明确 warn。
+ *
+ * 为什么需要它：准入的整条装配都挂在 `storageDomain` 上，而 `storage-domain` 要等
+ * `storage.backend.sqlite`。后端一旦没挂上（或用户把 domain 那行关了），结果是
+ * **服务不存在、工具全开放、且一个字都不报**。fail-open 是对的，静默不是。
+ *
+ * 定时器 `unref()` 且随本 fiber 卸载清掉：不拖住进程退出，也不会在卸载后写日志。
+ *
+ * @param host - 宿主上下文。
+ * @param state - 后端失败记录；有就带进日志，说明"为什么没等到"。
+ * @param delayMs - 延迟；单测注入小值。
+ */
+export function watchStorageDomain(
+  host: AssemblyHost,
+  state: BackendMountState = {},
+  delayMs: number = MISSING_SERVICE_WARN_MS,
+): void {
+  try {
+    const timer = setTimeout(() => {
+      try {
+        if (getQuietly(host, 'storageDomain') !== undefined) return
+        warn(
+          host,
+          `tool admission is not assembled; every tool is allowed (storageDomain never appeared${
+            state.failure === undefined ? '' : `: ${state.failure}`
+          })`,
+        )
+      } catch {
+        // 定时器里再抛只会变成 uncaught；看门狗本身不值得打断进程。
+      }
+    }, delayMs)
+    if (typeof timer === 'object' && 'unref' in timer) timer.unref()
+    host.effect(() => () => clearTimeout(timer), 'tool-admission: missing-service watchdog')
+  } catch {
+    // 装不上看门狗（fiber 已卸载之类）不该影响装配本身。
+  }
+}
+
+/** `ctx.get` 的静默版：读服务失败按"没有"处理，绝不让守卫/路径解析变成异常源。 */
+function getQuietly(host: AssemblyHost, name: string): unknown {
+  try {
+    return host.get(name)
+  } catch {
+    return undefined
+  }
 }
 
 /**

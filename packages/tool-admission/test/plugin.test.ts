@@ -58,6 +58,8 @@ interface FakeHost {
   }>
   /** `tools.definitions(scope)` 收到的 scope 参数，按调用顺序。 */
   readonly definitionsScopes: unknown[]
+  /** `ctx.plugin(module, config)` 收到的挂载请求。 */
+  readonly mounted: Array<{ module: unknown; config?: unknown }>
   /** `ctx.inject` 收到的依赖列表。 */
   deps(): string[][]
   /** 让注入的依赖"到货"，并等装配跑完。 */
@@ -73,6 +75,10 @@ interface FakeOptions {
   readonly toolsThrow?: boolean
   /** `ctx.get('agents')` 的返回；缺省表示宿主没有 agents 服务。 */
   readonly agents?: { get(id: string): unknown }
+  /** `ctx.get('storage.backend.sqlite')` 的返回；非空即"已经有人挂了 sqlite"。 */
+  readonly existingBackend?: unknown
+  /** `ctx.get('dshHomePath')` 的返回；缺省表示宿主没有这个服务（走环境变量兜底）。 */
+  readonly dshHomePath?: (...segments: readonly string[]) => unknown
 }
 
 /**
@@ -87,6 +93,7 @@ function fakeHost(options: FakeOptions = {}): FakeHost {
   const disposed: string[] = []
   const warnings: string[] = []
   const injected: Array<{ deps: string[]; run: () => void }> = []
+  const mounted: Array<{ module: unknown; config?: unknown }> = []
   const pending: Array<Promise<unknown>> = []
   const routes: FakeHost['routes'] = []
   const definitionsScopes: unknown[] = []
@@ -119,6 +126,11 @@ function fakeHost(options: FakeOptions = {}): FakeHost {
       })
       return undefined
     },
+    /** 主入口在 `storage` 到货后挂 SQLite 后端；记下收到的东西供断言。 */
+    plugin(module: unknown, config?: unknown) {
+      mounted.push({ module, config })
+      return undefined
+    },
     logger(name: string) {
       assert.equal(name, 'tool-admission')
       return {
@@ -133,7 +145,12 @@ function fakeHost(options: FakeOptions = {}): FakeHost {
       return () => {}
     },
     get(name: string) {
-      return name === 'agents' ? options.agents : undefined
+      if (name === 'agents') return options.agents
+      if (name === 'storage.backend.sqlite') return options.existingBackend
+      if (name === 'dshHomePath') return options.dshHomePath
+      // 看门狗只问 storageDomain；给了就说明装配已经装起来了。
+      if (name === 'storageDomain') return host.storageDomain
+      return undefined
     },
     connection: {
       fetch: {
@@ -174,6 +191,7 @@ function fakeHost(options: FakeOptions = {}): FakeHost {
     disposed,
     routes,
     definitionsScopes,
+    mounted,
     deps: () => injected.map((item) => item.deps),
     async activate() {
       // 装配过程中还会再注册注入（http 半端等 `connection`），所以跑到不再新增为止。
@@ -246,11 +264,16 @@ function writeBrokenRepository(events: string[]): ToolAdmissionRepository {
 
 // ── 1. 等 storageDomain ──────────────────────────────────────────────────
 
-test('apply 先等 storageDomain：服务没到之前不注册拦截、不开服务', async () => {
+test('apply 先挂后端、再等 storageDomain：服务没到之前不注册拦截、不开服务', async () => {
   const fake = fakeHost()
   apply(asHost(fake.host), DEFAULT_CONFIG)
 
-  assert.deepEqual(fake.deps(), [['storageDomain']], '只等 storageDomain，且不写进模块级 inject')
+  assert.deepEqual(
+    fake.deps(),
+    [['storage'], ['storageDomain']],
+    '先等 storage 挂后端，再等 storageDomain；两者都不写进模块级 inject',
+  )
+  assert.deepEqual(fake.mounted, [], 'storage 还没到，不该挂后端')
   assert.equal(fake.record.hook, undefined, '依赖没到不该挂主闸')
   assert.equal(fake.record.guard, undefined, '依赖没到不该挂兜底闸')
   assert.equal(fake.record.service, undefined, '依赖没到不该开服务')
@@ -262,6 +285,7 @@ test('apply 先等 storageDomain：服务没到之前不注册拦截、不开服
   assert.ok(fake.record.guard, '依赖到货后才挂兜底闸')
   assert.ok(fake.record.service, '依赖到货后才开服务')
   assert.deepEqual(fake.record.tools, ['config_view', 'config_edit'], '两个配置工具由主入口全局注册')
+  assert.equal(fake.mounted.length, 1, '后端在 storage 到货后挂一次')
 })
 
 // ── 2. 装配顺序 + 卸载逆序 ───────────────────────────────────────────────

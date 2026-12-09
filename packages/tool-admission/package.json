@@ -17,10 +17,6 @@
       "types": "./lib/host/index.d.ts",
       "default": "./lib/host/index.js"
     },
-    "./storage-sqlite": {
-      "types": "./lib/host/storage-sqlite.d.ts",
-      "default": "./lib/host/storage-sqlite.js"
-    },
     "./client": "./lib/client.js",
     "./locale/*.json": "./locale/*.json",
     "./icon": "./icon.svg",

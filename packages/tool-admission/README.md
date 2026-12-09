@@ -32,15 +32,15 @@
 
 这一节放在装之前，是因为它失败起来最像「插件没装好」。
 
-patch 里有一行 `storage-sqlite`，给 `tool_admission` 域提供 SQLite 后端；`storage-domain` 会把 `routes` 的值当后端服务名去 inject，所以**这一行加载不出来，整个 `storageDomain` 设施就不挂载**。本插件是有意 fail-open 的：等不到 `storageDomain` 就不装配——不拦任何调用、不提供服务、不装读快照的路由。
+SQLite 后端由主入口在运行时挂载（`ctx.inject(['storage'])` 里 `ctx.plugin(...)`），**patch 里没有独立行**。但依赖链是一样的：`storage-domain` 把 `routes` 的值当后端服务名去 inject（`storage.backend.sqlite`），拿不到就一直等，整个 `storageDomain` 设施不挂载。本插件是有意 fail-open 的：等不到 `storageDomain` 就不装配——不拦任何调用、不提供服务、不装读快照的路由。
 
 失败时是什么样（照这个认，不要按「完全静默」认）：
 
-- 启动不会中止，不会弹错误框。
-- 日志里有一条**可归因**的 import 失败：`ERR_MODULE_NOT_FOUND`，消息里既点名真正缺失的上游包 `@deepseek-ai/dsh-storage-sqlite`，也给出导入它的门面路径 `lib/host/storage-sqlite.js`；两条一起搜就能定位到这一行。
+- 启动不会中止，不会弹错误框。**主入口照常加载**：后端是动态 `import()` 的，模块缺失只丢后端，不会连累准入插件本身。
+- 日志里先有一条 `the sqlite backend module could not be loaded`，带原始 import 错误；10 秒后再补一条 `tool admission is not assembled; every tool is allowed`，把「工具全开放」说清楚。
 - 结果是工具全开（看起来像没装），面板能打开但只有「加载失败」和重试按钮——读快照的 HTTP 路由同样没装上。
 
-行名为什么不是裸包名（一句）：行名是 `dsh-tool-admission/storage-sqlite`，经本包 `exports` 转到门面，再由门面从本包 `dependencies` 取上游 sqlite 本体；裸名会被 Loader 按 **profile 目录**解析，而那个包不随 DSH 发行，只在本包里。
+为什么不用独立行（一句）：独立行会出现在插件页的「包含的组件」里，显示名只能回落成模块名，还带一个能单独关掉的开关——关掉它正好把上面那条链断掉，且不报错。内挂之后没有行、没有显示名、没有单独开关，后端随本插件一起上下。
 
 装之前查两条就够：
 
@@ -50,7 +50,7 @@ npm ls @deepseek-ai/dsh-storage-sqlite
 Test-Path node_modules\@deepseek-ai\dsh-storage-sqlite\package.json
 ```
 
-`npm ls` 报 missing，或者路径判 False：先把依赖装齐（`npm ci` 或 `npm install`）再谈装插件。`dependencies` 里写了名字不等于装上了——安装被跳过、失败或用了 `--omit=...`，都会留下一个装不出来的门面。
+`npm ls` 报 missing，或者路径判 False：先把依赖装齐（`npm ci` 或 `npm install`）再谈装插件。`dependencies` 里写了名字不等于装上了——安装被跳过、失败或用了 `--omit=...`，运行时就只会看到上面那两条日志。
 
 装完仍是这个现象时，回到本节：不是配置问题，是依赖没到位。
 
@@ -159,9 +159,8 @@ npm run build:client    # esbuild → lib/client.js
 
 | 位置 | 管什么 |
 |---|---|
-| `src/host/` | 装配（`plugin.ts`）、注册表与判定（`registry.ts`、`registry/`）、执行期拦截（`intercept.ts`）、话术拼接（`messages.ts`）、HTTP 路由（`http.ts`、`api.ts`）、存储（`storage.ts`、`storage/`） |
+| `src/host/` | 装配与运行时挂 SQLite 后端（`plugin.ts`）、注册表与判定（`registry.ts`、`registry/`）、执行期拦截（`intercept.ts`）、话术拼接（`messages.ts`）、HTTP 路由（`http.ts`、`api.ts`）、存储（`storage.ts`、`storage/`） |
 | `src/host/edit/` | 编辑预设半端：`config_view` / `config_edit` 两个工具、编辑会话标记、预设内的工具收窄 |
-| `src/host/storage-sqlite.ts` | `storage-sqlite` 行的门面（只转出上游插件的形状） |
 | `src/client/` | 三栏面板（`panel/`）、输入区切换器、共用 store、线协议与纯视图计算 |
 | `src/shared/` | 纯数据契约（边、模式、引用、判定结果），不依赖 DSH、不做 I/O |
 
@@ -187,7 +186,7 @@ npm test              # tsc -p tsconfig.test.json → lib-test/，再 node --tes
 
 | 现象 | 含义 | 先看哪里 |
 |---|---|---|
-| 面板只有「加载失败」和重试 | 读快照的路由没装上 | 第 2 节；日志里找 `ERR_MODULE_NOT_FOUND` 与 `storage-sqlite` |
+| 面板只有「加载失败」和重试 | 读快照的路由没装上 | 第 2 节；日志里找 `sqlite backend module could not be loaded` 与 `tool admission is not assembled` |
 | 顶部「连接中断，正在重试」 | 轮询失败（host 重启、断线） | 等它自己退避重试，或刷新页面 |
 | 顶部「存储不可用，这次的改动不会保存」 | 存储降级到内存，仍能用但不落盘 | 存储日志；重启后改动会丢，属预期 |
 | 顶部「工具目录不可用」 | 工具目录读不到 | 右栏没有工具；重启 host 再看 |

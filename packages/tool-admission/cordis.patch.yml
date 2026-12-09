@@ -1,22 +1,23 @@
 # dsh-tool-admission 的 bundle patch。
 #
-# 四件事，按读者顺序排列（Loader 的行序不承载加载语义，激活由服务可用性驱动，
+# 三件事，按读者顺序排列（Loader 的行序不承载加载语义，激活由服务可用性驱动，
 # 见 @deepseek-ai/dsh-base/cordis.patch.yml 开头注释）：
-#   1. storage-sqlite  给 tool_admission 域用的 SQLite 后端；
-#   2. tool-admission  本包主入口（服务半）：存储、注册表、判定、全局拦截，以及
-#                      config_view / config_edit 两个工具的全局注册；
-#   3. preset-...      唯一一个「工具准入编辑」预设，其 dsh-tool-admission/host 行
+#   1. tool-admission  本包主入口（服务半）：运行时挂 SQLite 后端、存储、注册表、判定、
+#                      全局拦截，以及 config_view / config_edit 两个工具的全局注册；
+#   2. preset-...      唯一一个「工具准入编辑」预设，其 dsh-tool-admission/host 行
 #                      在编辑会话里打标记并收窄工具；
-#   4. storage-domain  覆盖既有行，把 tool_admission 域路由到 sqlite。
+#   3. storage-domain  覆盖既有行，把 tool_admission 域路由到 sqlite。
 #
-# 硬依赖只有一条：storage-domain 的 apply 会把 backend 与 routes 的值当成后端服务名
-# 去 inject（@deepseek-ai/dsh-storage-domain/lib/index.js:464-477），所以 storage-sqlite
-# 行必须存在且能加载；否则 domain 行等不到 storageBackend.sqlite，整个 storageDomain
-# 设施不会挂载。@deepseek-ai/dsh-storage-sqlite 不随 DSH 发行，行名因此走**本包的子路径**
-# （`dsh-tool-admission/storage-sqlite`）：Loader 用 profile 目录做裸名解析锚点
-# （cordis-plugin-loader/src/config/tree.ts:192，ctx.baseUrl = profile 目录 URL），
-# 于是先解析到本包，再由本包的 exports 转到 lib/host/storage-sqlite.js，最后从本包
-# dependencies 里取到 sqlite 本体。registry 安装与 link 安装都成立。
+# SQLite 后端**不占独立行**：由主入口在 `ctx.inject(['storage'])` 里 `ctx.plugin(...)` 挂载。
+# 独立行会出现在插件页的「包含的组件」里（子路径没有 locale/icon，显示名回落成模块 name），
+# 而且带一个能单独关掉的开关——关掉它 `storage.backend.sqlite` 就不存在；而 `storage-domain`
+# 的 apply 会把 backend 与 routes 的值当成后端服务名去 inject
+# （@deepseek-ai/dsh-storage-domain/lib/index.js:464-477，键名由 dsh-storage 的
+# storageBackendServiceKey() 生成，形如 `storage.backend.<name>`），于是它永远等不到、
+# 整个 storageDomain 设施不挂载，我们的准入也静默不装配。内挂之后这三件事一起消失。
+#
+# 后端随主入口上下，库文件路径由主入口 Config 的 `databasePath` 决定；缺省按
+# `dshHomePath('tool-admission','admission.db')` 算，与旧行是同一个文件。
 #
 # 预设里的技能目录用 baseUrl 解析本包：Loader 的 JavaScript 表达式在 entry 的 Cordis
 # 上下文里求值（cordis-plugin-loader/src/config/utils.ts:5-9 的 with (ctx)），而
@@ -26,12 +27,6 @@
 # TODO(package.json dsh.client.inject)：暂时留空数组。面板挂在哪个宿主 slot 定下来
 # 之后，再按真正 import 的 client 包名填写（inject 是包名，不是服务名或行 id）。
 - insert:
-    - id: storage-sqlite
-      name: 'dsh-tool-admission/storage-sqlite'
-      inject: ['storage']
-      config:
-        path: !!js dshHomePath('tool-admission', 'admission.db')
-
     - id: tool-admission
       name: 'dsh-tool-admission'
       inject: ['tools']
@@ -84,6 +79,9 @@
 
 # 只把 tool_admission 域路由到 SQLite，其余域保持既有 json 后端。
 # 覆盖会整体替换该行的 config（不深合并），所以 backend 必须重述。
+#
+# `routes.tool_admission: sqlite` **不能删**：它是"把域路由到 sqlite"的唯一地方。
+# 删了不会报错，域会静默落到 `backend: json` 上，数据换了介质还看不出来。
 - id: storage-domain
   config:
     backend: json
