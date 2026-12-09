@@ -28,31 +28,33 @@
 - 不替代权限预设，也不绕开它。
 - 配置是数据不是代码：没有脚本、没有正则、没有模板语言。
 
-## 2. 装之前：先确认 sqlite 后端能装上（重要）
+## 2. 存储：插件自己开 SQLite（没有外部依赖）
 
-这一节放在装之前，是因为它失败起来最像「插件没装好」。
+**不需要再装任何东西。** 存储由插件自己用 Node 内置的 `node:sqlite` 打开：自己建目录、自己开库、自己建表、自己读写。`package.json` 里没有 `@deepseek-ai/dsh-storage-sqlite`，patch 里也没有 `storage-domain` 覆盖——宿主的基础存储保持 DSH 默认（`backend: json`），workspace / schedule / 会话缓存那些域照旧用它们自己的后端，**不会被本插件连累**。
 
-SQLite 后端由主入口在运行时挂载（`ctx.inject(['storage'])` 里 `ctx.plugin(...)`），**patch 里没有独立行**。但依赖链是一样的：`storage-domain` 把 `routes` 的值当后端服务名去 inject（`storage.backend.sqlite`），拿不到就一直等，整个 `storageDomain` 设施不挂载。本插件是有意 fail-open 的：等不到 `storageDomain` 就不装配——不拦任何调用、不提供服务、不装读快照的路由。
+库文件：`config.databasePath`，缺省 `dshHomePath('tool-admission','admission.db')`，也就是 `~/.dsh/tool-admission/admission.db`（设了 `DSH_HOME` 就在 `$DSH_HOME/tool-admission/admission.db`）。路径与旧版逐字节相同，**升级不换库**。
 
-失败时是什么样（照这个认，不要按「完全静默」认）：
+打开顺序（任何一步失败都降到内存，见下）：
 
-- 启动不会中止，不会弹错误框。**主入口照常加载**：后端是动态 `import()` 的，模块缺失只丢后端，不会连累准入插件本身。
-- 日志里先有一条 `the sqlite backend module could not be loaded`，带原始 import 错误；10 秒后再补一条 `tool admission is not assembled; every tool is allowed`，把「工具全开放」说清楚。
-- 结果是工具全开（看起来像没装），面板能打开但只有「加载失败」和重试按钮——读快照的 HTTP 路由同样没装上。
+1. 建父目录（0700）+ 独占创建库文件（0600，已存在则沿用）；
+2. `journal_mode = WAL`、`synchronous = NORMAL`、`busy_timeout`（开库 1.5 s，常态 5 s）；
+3. 一个事务里建缺表（`u_tool_admission_<表>` 九张 + `admission_meta`）、认领旧库、检查版本；
+4. 全量读入内存（Repository 之后只读内存，写才落库）。
 
-为什么不用独立行（一句）：独立行会出现在插件页的「包含的组件」里，显示名只能回落成模块名，还带一个能单独关掉的开关——关掉它正好把上面那条链断掉，且不报错。内挂之后没有行、没有显示名、没有单独开关，后端随本插件一起上下。
+**旧库是"认领"不是"迁移"。** 上一版把同一个域落在 `@deepseek-ai/dsh-storage-sqlite` 的 `u_<unit>_<table>` 布局里，本版沿用同一套物理表名与 JSON 行格式：打开旧库只补缺表 + 写自己的版本标记（`admission_meta`），**行一个字节不动**；`PRAGMA user_version` 与旧后端的 `units` 表也不改写，所以回滚到旧版仍能打开同一个文件。
 
-装之前查两条就够：
+只有两种库会被**拒绝**打开：版本比插件新（例如 `admission_meta.schema_version = 3`，本插件支持 2），或者 `databasePath` 指到一个**别人的 SQLite 库**（有表，但一张本插件的表都没有）。拒绝 = 降级到内存 + 面板提示，宁可本次不落盘，也不写坏更高版本的数据、不在别人的库里加表。
 
-```powershell
-cd packages/tool-admission
-npm ls @deepseek-ai/dsh-storage-sqlite
-Test-Path node_modules\@deepseek-ai\dsh-storage-sqlite\package.json
-```
+**一行坏数据只丢那一行。** 读入时逐行 `JSON.parse` + zod 校验；坏行跳过、计数、留一条 warn，`degraded` 保持 false。旧版是整库读不出来就降级，代价太大。
 
-`npm ls` 报 missing，或者路径判 False：先把依赖装齐（`npm ci` 或 `npm install`）再谈装插件。`dependencies` 里写了名字不等于装上了——安装被跳过、失败或用了 `--omit=...`，运行时就只会看到上面那两条日志。
+**打不开就降级，绝不让插件起不来。** 权限、磁盘满、`node:sqlite` 不存在、版本太新、路径指错库——全部退到同接口的内存实现，`degraded.active = true`，面板顶部提示「存储不可用，这次的改动不会保存」，日志里一条 warn。准入判定照常工作，只是本次进程内的改动不落盘。
 
-装完仍是这个现象时，回到本节：不是配置问题，是依赖没到位。
+### 2.1 备份、进程被杀、多实例
+
+- **WAL 三件套**：进程运行时 `admission.db` 旁边还有 `admission.db-wal` 与 `admission.db-shm`（实测：打开并写一行后三件套齐全，`-wal` 约 20 KB）。**只拷 `.db` 会缺最近的提交**，甚至拷到一个不一致的中间态。要备份就：停掉 DSH 后拷 `admission.db*`（正常关闭会 checkpoint 并删掉 `-wal`/`-shm`，那时只剩 `.db`），或用 `sqlite3 admission.db "VACUUM INTO 'backup.db'"`（在线、单文件、完整）。反过来，删库也要三件一起删，否则残留的 `-wal` 会让旧数据"复活"。
+- **进程被杀 / 崩溃**：WAL + `synchronous = NORMAL` 下，**已提交的事务不会因为进程被杀而丢**，库始终一致；只有掉电 / 内核崩溃可能丢最后几条提交。要更强就改 `FULL`，代价是写入慢 2–5 倍，对配置数据不值。
+- **两个进程开同一个库**：不会损坏，靠 `busy_timeout` 排队（超时就报保存失败，不静默丢弃）；但两个进程各自持有一份"打开时读入"的内存镜像、互相看不到对方的写入——**后写的覆盖先写的**，被删掉的配置也可能被另一个进程的整组重投写回。插件检测到别的连接写入时会 warn 一次。同一个 `DSH_HOME` 只跑一个 DSH 进程是使用前提。
+- **两个 profile 共用同一个库**：路径基于 DSH 的**共享 home**（profile 在 `$DSH_HOME/profiles/<name>`，`dshHomePath()` 不随 profile 变），所以两个 profile 默认共用一份准入配置，面板里会看到同一批组与配置。这是有意的：按 profile 分目录会让已有用户的库"消失"、配置看着像丢了。插件会在 `admission_meta.last_profile` 记下上次打开的 profile 名，变了就 warn 一次；真要隔离，给其中一个 profile 显式配 `config.databasePath`。
 
 ## 3. 装
 
@@ -96,7 +98,7 @@ npm run build:client    # esbuild → lib/client.js
 
 **编辑预设**：新建会话时在预设列表里选「工具准入编辑」（id `tool-admission-config-edit`，order 10）。它只在会话创建时生效，任务中途换不了。
 
-**数据在哪**：`~/.dsh/tool-admission/admission.db`；设了 `DSH_HOME` 就在 `$DSH_HOME/tool-admission/admission.db`。
+**数据在哪**：`~/.dsh/tool-admission/admission.db`；设了 `DSH_HOME` 就在 `$DSH_HOME/tool-admission/admission.db`。备份记得连 `-wal` / `-shm` 一起（第 2.1 节）。
 
 ## 5. 概念
 
@@ -151,7 +153,7 @@ npm run build:client    # esbuild → lib/client.js
 6. **「用户」组的显示名只有中文**——英文界面下仍显示「用户」。
 7. **切换器空态文案是「请去左侧 UI 创建配置使用」**，措辞生硬，待改。
 8. **面板打开不自动选中配置**——右栏停在「未选中配置」，要手动点一条。
-9. **没在真机安装验证**——本文第 2、3、4 节的失败现象与位置描述，等装机后逐条核对。
+9. **没在真机安装验证**——本文第 2、3、4 节的位置描述与第 9 节的排错现象，等装机后逐条核对。
 
 ## 8. 开发
 
@@ -159,7 +161,7 @@ npm run build:client    # esbuild → lib/client.js
 
 | 位置 | 管什么 |
 |---|---|
-| `src/host/` | 装配与运行时挂 SQLite 后端（`plugin.ts`）、注册表与判定（`registry.ts`、`registry/`）、执行期拦截（`intercept.ts`）、话术拼接（`messages.ts`）、HTTP 路由（`http.ts`、`api.ts`）、存储（`storage.ts`、`storage/`） |
+| `src/host/` | 装配与存储入口（`plugin.ts`）、注册表与判定（`registry.ts`、`registry/`）、执行期拦截（`intercept.ts`）、话术拼接（`messages.ts`）、HTTP 路由（`http.ts`、`api.ts`）、存储（`storage.ts`、`storage/schema.ts`、`storage/sqlite.ts`、`storage/repository.ts`） |
 | `src/host/edit/` | 编辑预设半端：`config_view` / `config_edit` 两个工具、编辑会话标记、预设内的工具收窄 |
 | `src/client/` | 三栏面板（`panel/`）、输入区切换器、共用 store、线协议与纯视图计算 |
 | `src/shared/` | 纯数据契约（边、模式、引用、判定结果），不依赖 DSH、不做 I/O |
@@ -178,21 +180,25 @@ npm test              # tsc -p tsconfig.test.json → lib-test/，再 node --tes
 
 - 线协议是手抄的两份：`src/client/protocol.ts` 与 `src/host/api.ts`。改字段两边一起改，`writeBody` 是唯一收敛点。
 - `client.js` 的 banner 里 `window.__ModuleLoader__.load({ id: ... })` 的 id 必须严格等于包名，缺了页面会大声失败。
-- 改 `cordis.patch.yml` 时记住：覆盖行（`- id:`）是**整体替换** `config`，不是深合并；`storage-domain` 那行因此必须重述 `backend`。
+- 改 `cordis.patch.yml` 时记住：覆盖行（`- id:`）是**整体替换** `config`，不是深合并。本包**不写任何覆盖行**——尤其不要给 `storage-domain` 加 `routes`：那会把基础存储绑到本插件身上（第 2 节开头那段历史），要改 `backend` 也请留给 profile 自己的 patch。
+- 存储改动只碰 `src/host/storage/`：`schema.ts` 管表与行、`sqlite.ts` 管介质、`repository.ts` 管"先落库再改内存"。`Repository` 的对外接口（`registry.ts` 用的那套）不要动，动了就要改 190+ 个用例。
 
-测试覆盖判定（三态边、引用、层级、坏图）、注册表读写、内存与 SQLite 两种存储、HTTP 协议、拦截挂载、话术拼接、两个编辑工具，以及面板的纯视图计算。
+测试覆盖判定（三态边、引用、层级、坏图）、注册表读写、真 SQLite（重启读回、旧库认领、版本拒绝、坏行跳过、多连接）与内存降级、HTTP 协议、拦截挂载、话术拼接、两个编辑工具，以及面板的纯视图计算。
 
 ## 9. 排错
 
 | 现象 | 含义 | 先看哪里 |
 |---|---|---|
-| 面板只有「加载失败」和重试 | 读快照的路由没装上 | 第 2 节；日志里找 `sqlite backend module could not be loaded` 与 `tool admission is not assembled` |
+| 面板只有「加载失败」和重试 | 读快照的路由没装上 | 日志里找 `failed to install the HTTP route` |
 | 顶部「连接中断，正在重试」 | 轮询失败（host 重启、断线） | 等它自己退避重试，或刷新页面 |
-| 顶部「存储不可用，这次的改动不会保存」 | 存储降级到内存，仍能用但不落盘 | 存储日志；重启后改动会丢，属预期 |
+| 顶部「存储不可用，这次的改动不会保存」 | 存储降级到内存，仍能用但不落盘 | 日志里那条 `storage is degraded` 的 `detail`：库太新、路径指错、权限/磁盘，或运行时没有 `node:sqlite` |
+| 日志「库里有 N 行读不懂，已跳过」 | 个别坏行被跳过，其余照常 | 不用处理；若要清理，按日志里的 `表:键` 删掉那几行 |
+| 日志「另一个进程刚刚写入过同一个数据库」 | 两个 DSH 进程开了同一个库 | 关掉一个；内存镜像不会自动同步（第 2.1 节） |
+| 日志「这个库上次由 profile X 打开」 | 两个 profile 共用一份准入配置 | 有意的（第 2.1 节）；要隔离请配 `databasePath` |
 | 顶部「工具目录不可用」 | 工具目录读不到 | 右栏没有工具；重启 host 再看 |
 | 右栏「此配置被来源锁定」 | 组被注册方锁住 | 内容只读；引用覆盖仍可重置 |
 | 工具有了拒绝但看不到话术 | 拒绝是以工具错误返回的 | 话术在错误文本里；配置没写就是兜底句 |
-| 装了、什么都没发生 | 大概率就是第 2 节的 fail-open | 先确认面板是不是也停在「加载失败」 |
+| 装了、什么都没发生 | 主入口整行没激活（`tools` 没到 / 行被 `disabled` / 包没装上） | 插件页看那一行是否启用；日志里找 `tool admission failed to assemble` |
 
 ## 10. 给外部 mod 用
 

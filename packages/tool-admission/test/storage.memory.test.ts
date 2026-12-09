@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { openToolAdmissionDomain } from '../src/host/storage.js'
+import { openToolAdmissionStorage } from '../src/host/storage.js'
 import {
   createRepository,
   MemoryPersistence,
@@ -25,9 +25,19 @@ function configOf(group: string, name: string): ConfigRecord {
   }
 }
 
+/**
+ * 降级路径：注入一个必失败的打开点 —— 等价于"磁盘满 / 权限不够 / 没有 node:sqlite"。
+ * 不靠"随便给个坏路径"碰运气：那种写法在别的平台上可能真的能建出来。
+ */
 async function memoryRepository(): Promise<ToolAdmissionRepository> {
-  // 不传 host = 宿主没有存储域，走的就是插件里那条降级路径。
-  return openToolAdmissionDomain(undefined)
+  return openToolAdmissionStorage(
+    { databasePath: ':memory:' },
+    {
+      openDatabase: async () => {
+        throw new Error('这一轮测试故意不让 SQLite 打开')
+      },
+    },
+  )
 }
 
 /** 可注入失败的端口，用来验证"落库失败不改内存"。 */
@@ -46,10 +56,11 @@ class FlakyPersistence extends MemoryPersistence {
   }
 }
 
-test('降级：没有 storageDomain 时给内存实现，并写明原因', async () => {
+test('降级：打不开 SQLite 时给内存实现，并写明原因', async () => {
   const repo = await memoryRepository()
   assert.equal(repo.degraded, true)
-  assert.match(repo.degradedReason ?? '', /storageDomain/)
+  assert.match(repo.degradedReason ?? '', /SQLite/)
+  assert.match(repo.degradedReason ?? '', /故意不让/)
 
   // 降级实现必须是可用的，而不是只回一个空壳。
   await repo.putConfig(configOf('g', 'a'))

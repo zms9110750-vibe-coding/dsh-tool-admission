@@ -1,18 +1,17 @@
 /**
- * 主入口的装配：**挂 SQLite 后端** → 存储域 → 注册表 → 拦截 → 服务，一条线接完。
+ * 主入口的装配：**自己开的库** → 注册表 → 拦截 → 服务，一条线接完。
  *
  * 四条硬约束：
  *
- * 0. **SQLite 后端由本插件在运行时挂载，不再占一条 patch 行。** 独立行会出现在插件页的
- *    「包含的组件」里（子路径没有 locale/icon，显示名回落成模块 `name`），还带一个能单独
- *    关掉的开关——关掉它 `storage.backend.sqlite` 就不存在，`storage-domain` 永远等不到，
- *    整个准入静默不装配。内挂之后这两件事一起消失。
- *    挂载必须是**动态 import**：静态 import 会把 `node:sqlite` 拉进主入口，后端坏了就变成
- *    整个准入插件加载失败；动态 import + try/catch 才能做到"只丢后端，不连累准入"。
- * 1. `storageDomain` **不写进 `inject`**。`storage-domain` 行要等 `storage.backend.sqlite`，
- *    sqlite 一旦加载失败它就永不激活；写进 `inject` 会让整个准入插件跟着死掉。
- *    所以用 `ctx.inject(['storageDomain'], ...)`：服务到了才装配，不到就等于没装插件（fail-open）。
- *    代价是"不到"时没有任何东西可表态，只能靠 `watchStorageDomain` 延迟补一条 warn。
+ * 0. **存储自己开，不经过 `ctx.storageDomain`。** 上一版把域路由到宿主 sqlite 后端、后端由本插件
+ *    运行时挂载，于是插件一关 `storage.backend.sqlite` 就不存在，`storageDomain` 永远 pending，
+ *    连带 workspace / schedule 等域全挂。现在由 `openToolAdmissionStorage` 直接用 `node:sqlite`
+ *    打开 `config.databasePath` 或 `dshHomePath('tool-admission','admission.db')`，与宿主存储栈
+ *    彻底解耦；`node:sqlite` 的 import 在存储层里是**动态**的（旧 Electron 没有这个模块时
+ *    只降级到内存，不会让插件加载失败）。
+ * 1. **模块级 `inject` 只有 `tools`。** 存储不再是"等某个服务到货"的前置条件：`apply` 直接
+ *    开库、建表、装完，装配不再有"等不到就静默不装"的那条路。`tools` 仍然是硬依赖——没有工具表
+ *    就没有闸可挂。
  * 2. `Registry.open` 的 `ready` 必须在挂拦截之前等到：`ready` 失败是存储写失败，
  *    不能让一个"还没初始化完"的注册表对外表态；失败了换内存再来一次，别升级成"工具全开"。
  * 3. 注册顺序就是卸载的逆序（cordis 的 disposer 逆序执行）：先摘闸、再撤服务、最后关库。
@@ -23,9 +22,8 @@
  */
 
 import { homedir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { basename, join, resolve } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
-import type { DomainFacility } from '@deepseek-ai/dsh-storage-domain'
 import { z } from 'zod'
 import { installInterception } from './intercept.js'
 import type { AdmissionChecker, AdmissionInput } from './intercept.js'
@@ -51,8 +49,8 @@ import type {
   SetWorkingParams,
 } from './registry.js'
 import { MemoryPersistence, createRepository } from './storage/repository.js'
-import { openToolAdmissionDomain } from './storage.js'
-import type { ToolAdmissionHost, ToolAdmissionRepository } from './storage.js'
+import { openToolAdmissionStorage } from './storage.js'
+import type { ToolAdmissionRepository, ToolAdmissionStorageDeps } from './storage.js'
 import { registerEditTools } from './edit/tools.js'
 import { isEditingSession } from './edit/marks.js'
 import { installToolAdmissionHttp } from './http.js'
@@ -72,7 +70,7 @@ export const DEFAULT_FALLBACK_MESSAGE = '本会话不能使用 {tool}，请先�
  * - `showSwitcher`：输入区那个「工具 ▾」可候选切换器要不要出现。有些部署整套配置都给外部
  *   mod 用、用户自己不开任何用户配置，切换器永远停在"未启用"，纯噪声。
  * - `databasePath`：SQLite 库文件路径。缺省时按宿主 home 规则算（见 `defaultDatabasePath`），
- *   与旧 patch 行的 `dshHomePath('tool-admission','admission.db')` 是同一个文件，老用户的库
+ *   与旧版的 `dshHomePath('tool-admission','admission.db')` 是同一个文件，老用户的库
  *   不会因为这次改造而"失联"。
  *
  * 内外两层默认都不能省：patch 里主入口那行没有 `config` 键时，cordis 会拿 `undefined` 去
@@ -96,50 +94,10 @@ export const DEFAULT_CONFIG: PluginConfig = {
 }
 
 /**
- * 数据库文件相对宿主 home 的位置。与旧 patch 行的
+ * 数据库文件相对宿主 home 的位置。与旧版的
  * `dshHomePath('tool-admission', 'admission.db')` 逐段一致。
  */
 export const DATABASE_SEGMENTS = ['tool-admission', 'admission.db'] as const
-
-/**
- * `storageDomain` 迟迟不出现时补一条 warn 的延迟。
- *
- * 装配是 fail-open 的：服务不到就什么都不装、工具全开放，而这条路径上原本**没有任何输出**。
- * 启动 10 秒后绝大多数宿主都已经挂完，此时还没到就是真的不会到了。
- */
-export const MISSING_SERVICE_WARN_MS = 10_000
-
-/** `@deepseek-ai/dsh-storage-sqlite` 的插件形状；只声明运行时真正用到的那几个成员。 */
-export interface StorageBackendPlugin {
-  apply(ctx: any, config: any): unknown
-  readonly inject?: readonly string[] | Record<string, unknown>
-  readonly name?: string
-  readonly Config?: unknown
-}
-
-/**
- * 后端挂载的失败记录。
- *
- * 单独拎出来是因为后端挂在 `storage` 的子 fiber 上、而服务开在 `storageDomain` 的子 fiber 上：
- * 后端挂了 domain 就永远不激活，装配根本不跑，没有任何对象能承载"降级原因"。
- * 所以先记在这里，由 `watchStorageDomain` 那条 warn 带出去。
- */
-export interface BackendMountState {
-  /** 第一条失败原因；后面的失败不覆盖第一条（先坏的才是根因）。 */
-  failure?: string
-}
-
-/** `apply` 的可注入点；只为单测留，别往外扩。 */
-export interface ApplyDeps {
-  /** 加载后端插件模块。缺省是动态 `import('@deepseek-ai/dsh-storage-sqlite')`。 */
-  readonly loadBackend?: () => Promise<StorageBackendPlugin>
-}
-
-/**
- * 主入口声明的依赖只有 `tools`。
- * `storageDomain` 走 `ctx.inject`（见文件头），写进这里会变成硬依赖。
- */
-export const inject = ['tools']
 
 /**
  * 存储降级信息。
@@ -147,6 +105,9 @@ export const inject = ['tools']
  * - `active`：改动只在内存里，面板据此提示「改动不会保存」；
  * - `code`：稳定判断用，面板不该去 match 中文；
  * - `detail`：原始原因（中文句子或异常消息），只给人看。
+ *
+ * 只有两个 code：库太旧/太新、配错路径、缺 `node:sqlite` 全部归到 `storage-open-failed`
+ * 的 `detail` 里——多一个 code 就要动 `client/protocol.ts` 与面板文案，收益不值。
  */
 export interface DegradedState {
   readonly active: boolean
@@ -185,10 +146,16 @@ export interface ToolAdmissionService {
   setPrompt(params: SetPromptParams): Promise<void>
 }
 
-/** 装配的可选注入点；只为单测留 `openRepository`，别往外扩。 */
+/** 装配的可选注入点；只为单测留，别往外扩。 */
 export interface AssembleDeps {
-  readonly openRepository?: (host: ToolAdmissionHost) => Promise<ToolAdmissionRepository>
+  /** 打开存储的注入点；缺省是 {@link openToolAdmissionStorage}。 */
+  readonly openRepository?: (options: {
+    readonly databasePath: string
+  }) => Promise<ToolAdmissionRepository>
 }
+
+/** `apply` 的注入点：装配的 + 打开存储的（单测用后者确定性地造失败）。 */
+export type ApplyDeps = AssembleDeps & ToolAdmissionStorageDeps
 
 /**
  * 装配真正用到的宿主面。
@@ -199,29 +166,21 @@ export interface AssembleDeps {
  * 与 `Context.tools.register` 的 `ToolDefinition` 不是同一个类型，两边一收窄就互相不兼容）。
  * 这里只声明用到的成员，真 `Context` 结构兼容即可。
  *
- * `on` / `tools.guard` / `tools.register` 的签名刻意留松：三个下游模块各自声明了
- * 一小份形状（`MinimalCtx`、`EditToolContext`），收窄只会把它们的差异搬到这里，
- * 而运行时就是同一批方法。
+ * `on` / `tools.guard` / `tools.register` 的签名刻意留松：三个下游模块各自声明了一小份形状
+ * （`MinimalCtx`、`EditToolContext`），收窄只会把它们的差异搬到这里，而运行时就是同一批方法。
  */
 export interface AssemblyHost {
-  /** 宿主提供的域设施；能进到装配里就说明它已经是 ACTIVE 的。 */
-  readonly storageDomain: DomainFacility
   /** 注册一个随宿主卸载时逆序执行的清理器。 */
   effect(execute: () => void | (() => void | Promise<void>), label?: string): unknown
   /** 注册一个服务（cordis 的 `ctx.provide`，卸载自动撤销）。 */
   provide(name: string, value: unknown): () => void
   /** 监听事件。 */
   on(...args: any[]): () => void
-  /** 依赖到货后再执行：`storageDomain` 与 SQLite 后端都靠它，而不是靠模块级 `inject`。 */
+  /** 依赖到货后再执行：HTTP 半端靠它等 `connection`。 */
   inject(deps: readonly string[], callback: (scope: AssemblyHost) => unknown): unknown
-  /**
-   * 在当前 fiber 下挂一个子插件（`ctx.plugin`）。子 fiber 的生命周期是父 fiber 的一个
-   * effect（cordis `fiber.ts:369`），所以随本插件一起上下；SQLite 后端走这条路。
-   */
-  plugin(plugin: unknown, config?: unknown): unknown
   /** 宿主日志；只用 `warn`。 */
   logger(name: string): { warn(message: string, ...args: unknown[]): void }
-  /** 读一个服务（cordis 的 `ctx.get`）。装配层用它取 `agents`、`dshHomePath`、后端服务。 */
+  /** 读一个服务（cordis 的 `ctx.get`）。装配层用它取 `agents`、`dshHomePath`、`profileContext`。 */
   get(name: string): unknown
   /** 发 `tool-admission/changed`。 */
   emit(event: 'tool-admission/changed', change: unknown): void
@@ -254,148 +213,52 @@ const READY_FAILED = 'repository-init-failed'
 const EDIT_EXEMPT_TOOLS: ReadonlySet<string> = new Set(['config_view', 'config_edit'])
 
 /**
+ * 主入口声明的依赖只有 `tools`：存储自己开，不再等 `storageDomain`，
+ * 也就不存在"等不到存储设施就静默不装配"那条路。
+ */
+export const inject = ['tools']
+
+/**
  * 主入口。
  *
- * 同步返回、不等任何 I/O：SQLite 后端挂在 `ctx.inject(['storage'])` 上，真正的装配挂在
- * `ctx.inject(['storageDomain'])` 上。存储域可用就装，不可用就什么都不做（工具不受限、
- * 服务不出现，属于有意的 fail-open）。
+ * **返回 Promise**：cordis 对返回 promise 的 `apply` 会 await（`fiber._execute` 里
+ * `"then" in effect` 那条分支），所以 fiber 要等装配跑完才变 ACTIVE。这样不会出现
+ * "fiber 已 ACTIVE、服务却还没 provide"的中间态，也就不用再套一层 `ctx.inject([])` 去延迟。
  *
- * 两个 inject 各自独立：`storage` 挂后端、`storageDomain` 装配。顺序按依赖方向写——
- * 先有提供者，再有消费者；后端挂上了，等待中的 domain 才可能在同一轮判定里被翻成 active。
+ * 失败一律收在这里：`assemble` 内部已经把能降级的都降级了，这里只负责"连兜底都失败"时
+ * 不把异常放出去（插件 FAILED 比"工具不受限"更难恢复）。
+ *
+ * @param ctx - 宿主上下文。
+ * @param config - 行配置。
+ * @param deps - 单测注入点；缺省自己开库。
  */
-export function apply(
+export async function apply(
   ctx: AssemblyHost,
   config: PluginConfig = DEFAULT_CONFIG,
   deps: ApplyDeps = {},
-): void {
-  const state: BackendMountState = {}
-  mountStorageBackend(ctx, config, deps, state)
-
-  let fiber: unknown
-  try {
-    fiber = ctx.inject(['storageDomain'], (scope) => assemble(scope, config))
-  } catch (error) {
-    // 连依赖都挂不上（fiber 已卸载之类）：不装就是不限制，记一笔就够。
-    warn(ctx, 'cannot wait for storageDomain; tool admission stays inactive', error)
-    state.failure ??= `cannot wait for storageDomain: ${describeError(error)}`
-  }
-  if (fiber !== undefined) {
-    // 装配失败不能让 rejection 变成无人接收的异常；挂不上拦截本身就是 fail-open。
-    void Promise.resolve(fiber as PromiseLike<unknown>).catch((error: unknown) => {
-      warn(ctx, 'tool admission failed to assemble; tools are not restricted', error)
-    })
-  }
-
-  // fail-open 的代价是"什么都没发生"，这里把它变成一条看得见的日志。
-  watchStorageDomain(ctx, state)
-}
-
-/**
- * 把 SQLite 后端挂进本插件。
- *
- * 边界很清楚：**这一整段失败都只丢后端，不影响准入插件本身**。后端没挂上 → `storage-domain`
- * 继续等 `storage.backend.sqlite` → 我们的 `ctx.inject(['storageDomain'])` 不回调 → 准入不装配。
- * 这条链一样是静默的，所以失败原因要记进 `state.failure`，交给 `watchStorageDomain` 报出来。
- *
- * @param ctx - 宿主上下文。
- * @param config - 主入口配置（`databasePath` 直接透给后端）。
- * @param deps - 可注入的模块加载器（单测用）。
- * @param state - 失败记录，与看门狗共享。
- * @returns `ctx.inject` 的 fiber；宿主实现不同则可能是 `undefined`。
- */
-export function mountStorageBackend(
-  ctx: AssemblyHost,
-  config: PluginConfig,
-  deps: ApplyDeps = {},
-  state: BackendMountState = {},
-): unknown {
-  try {
-    const fiber = ctx.inject(['storage'], (scope) => startStorageBackend(scope, config, deps, state))
-    // 后端 fiber 自己失败时 cordis 只写内部日志（`_reload` 的 logger.error），父插件拿不到；
-    // 这里主动收一下 rejection，把失败变成一条带我们名字的 warn。
-    void Promise.resolve(fiber as PromiseLike<unknown> | undefined).catch((error: unknown) => {
-      state.failure ??= `the sqlite backend fiber failed: ${describeError(error)}`
-      warn(ctx, 'the sqlite backend failed; tool admission stays inactive and every tool is allowed', error)
-    })
-    return fiber
-  } catch (error) {
-    state.failure ??= `cannot wait for storage: ${describeError(error)}`
-    warn(ctx, 'cannot wait for storage; the sqlite backend is not mounted', error)
-    return undefined
-  }
-}
-
-/**
- * `storage` 到货后真正挂后端的那一步。
- *
- * 三道可能失败、都必须原地收住的关口：
- * 1. **重复挂载守卫**：`storage.backend.sqlite` 已经存在（老 profile 残留一行 `storage-sqlite`，
- *    或用户自己挂了别的 sqlite 后端）就直接让路。硬挂第二份会 `duplicate-backend` 抛错，
- *    那等于我们弄坏用户原有配置。
- * 2. **动态 import**：静态 import 会把 `node:sqlite` 拉进主入口，模块缺失/不可用会连累整个准入。
- * 3. **`ctx.plugin` 本身抛**（形状不认识、fiber 已卸载）：不能让异常穿出注入回调，
- *    否则父 fiber 直接 FAILED。
- */
-async function startStorageBackend(
-  scope: AssemblyHost,
-  config: PluginConfig,
-  deps: ApplyDeps,
-  state: BackendMountState,
 ): Promise<void> {
-  if (getQuietly(scope, 'storage.backend.sqlite') !== undefined) return
-
-  let backend: StorageBackendPlugin
   try {
-    backend = await (deps.loadBackend ?? loadSqliteBackend)()
+    await assemble(ctx, config, deps)
   } catch (error) {
-    state.failure ??= `the sqlite backend module could not be loaded: ${describeError(error)}`
-    warn(scope, 'the sqlite backend module could not be loaded; tool admission stays inactive', error)
-    return
+    // 走到这里的都是"连内存兜底都失败"或 fiber 已被卸载（await 之后注册会抛
+    // `INACTIVE_EFFECT`）。两种情况都不该让插件 FAILED：工具全开是可接受的终态。
+    warn(ctx, 'tool admission failed to assemble; tools are not restricted', error)
   }
-
-  // import 会让出事件循环，同一棵树里靠前的旧 `storage-sqlite` 行可能刚刚挂完。
-  // 挂之前再确认一次：宁可不挂，也不要撞 `duplicate-backend` 把别人的后端搞挂。
-  if (getQuietly(scope, 'storage.backend.sqlite') !== undefined) return
-
-  let path: string
-  try {
-    path = config.databasePath ?? defaultDatabasePath(scope)
-  } catch (error) {
-    state.failure ??= `the sqlite database path could not be resolved: ${describeError(error)}`
-    warn(scope, 'the sqlite database path could not be resolved; tool admission stays inactive', error)
-    return
-  }
-
-  let child: unknown
-  try {
-    child = scope.plugin(backend, { path })
-  } catch (error) {
-    state.failure ??= `the sqlite backend could not be mounted: ${describeError(error)}`
-    warn(scope, 'the sqlite backend could not be mounted; tool admission stays inactive', error)
-    return
-  }
-  void Promise.resolve(child as PromiseLike<unknown> | undefined).catch((error: unknown) => {
-    state.failure ??= `the sqlite backend failed to start: ${describeError(error)}`
-    warn(scope, 'the sqlite backend failed to start; tool admission stays inactive', error)
-  })
-}
-
-/** 缺省的模块加载：**动态** import，编译后保持 `import()`，不在模块顶层拉 `node:sqlite`。 */
-async function loadSqliteBackend(): Promise<StorageBackendPlugin> {
-  return (await import('@deepseek-ai/dsh-storage-sqlite')) as unknown as StorageBackendPlugin
 }
 
 /**
- * 算 SQLite 库文件路径：`config.databasePath` 缺省时用这里。
+ * 库文件路径：`config.databasePath` 缺省时用这里。
  *
- * 优先问宿主：`dshHomePath` 是 `app-boot` 在挂任何插件之前 `ctx.provide` 的**服务**
- * （`dsh-app-boot/lib/index.js:5298`，root fiber 恒为 ACTIVE，所以任何位置都读得到）。
- * patch 里的 `!!js dshHomePath(...)` 走的是 Loader 的 `with (ctx)` 求值，插件代码里没有那层，
- * 只能 `ctx.get`。
+ * 优先问宿主：`dshHomePath` 是 `app-boot` 在挂任何插件之前 `ctx.provide` 的**服务**，
+ * root fiber 恒为 ACTIVE，所以任何位置都读得到。
  *
  * 服务不在时按同一套规则本地算，**不引入 `@deepseek-ai/dsh-home-paths` 依赖**：
- * `resolve($DSH_HOME 非空 ? $DSH_HOME : ~/.dsh)`（`dsh-home-paths/lib/index.js:83-86, 55-57`），
- * 再拼 `tool-admission/admission.db`。两处结果逐字节相同，老库不会失联。
+ * `resolve($DSH_HOME 非空 ? $DSH_HOME : ~/.dsh)`，再拼 `tool-admission/admission.db`。
+ * 两处结果逐字节相同，老库不会失联。
+ *
+ * 注意这是 **DSH 的共享 home**，不随 profile 变（profile 在 `$DSH_HOME/profiles/<name>`）：
+ * 两个 profile 默认共用一份准入配置。这是有意的——改成按 profile 分目录会让已有用户的库
+ * "消失"；要隔离请显式配 `databasePath`，跨 profile 复用时存储层会 warn 一次。
  *
  * @param host - 宿主上下文；只用到 `get`。
  * @returns 绝对路径。
@@ -407,7 +270,7 @@ export function defaultDatabasePath(host: AssemblyHost): string {
       const value = (home as (...segments: readonly string[]) => unknown)(...DATABASE_SEGMENTS)
       if (typeof value === 'string' && value !== '') return value
     } catch {
-      // 服务坏了就按环境变量算：路径算不出来不该让后端整个起不来。
+      // 服务坏了就按环境变量算：路径算不出来不该让存储整个起不来。
     }
   }
   return join(resolveDshHome(), ...DATABASE_SEGMENTS)
@@ -427,45 +290,6 @@ function expandHomePath(path: string): string {
   return path
 }
 
-/**
- * `storageDomain` 若始终没出现，延迟补一条明确 warn。
- *
- * 为什么需要它：准入的整条装配都挂在 `storageDomain` 上，而 `storage-domain` 要等
- * `storage.backend.sqlite`。后端一旦没挂上（或用户把 domain 那行关了），结果是
- * **服务不存在、工具全开放、且一个字都不报**。fail-open 是对的，静默不是。
- *
- * 定时器 `unref()` 且随本 fiber 卸载清掉：不拖住进程退出，也不会在卸载后写日志。
- *
- * @param host - 宿主上下文。
- * @param state - 后端失败记录；有就带进日志，说明"为什么没等到"。
- * @param delayMs - 延迟；单测注入小值。
- */
-export function watchStorageDomain(
-  host: AssemblyHost,
-  state: BackendMountState = {},
-  delayMs: number = MISSING_SERVICE_WARN_MS,
-): void {
-  try {
-    const timer = setTimeout(() => {
-      try {
-        if (getQuietly(host, 'storageDomain') !== undefined) return
-        warn(
-          host,
-          `tool admission is not assembled; every tool is allowed (storageDomain never appeared${
-            state.failure === undefined ? '' : `: ${state.failure}`
-          })`,
-        )
-      } catch {
-        // 定时器里再抛只会变成 uncaught；看门狗本身不值得打断进程。
-      }
-    }, delayMs)
-    if (typeof timer === 'object' && 'unref' in timer) timer.unref()
-    host.effect(() => () => clearTimeout(timer), 'tool-admission: missing-service watchdog')
-  } catch {
-    // 装不上看门狗（fiber 已卸载之类）不该影响装配本身。
-  }
-}
-
 /** `ctx.get` 的静默版：读服务失败按"没有"处理，绝不让守卫/路径解析变成异常源。 */
 function getQuietly(host: AssemblyHost, name: string): unknown {
   try {
@@ -476,20 +300,75 @@ function getQuietly(host: AssemblyHost, name: string): unknown {
 }
 
 /**
- * 真正干活的那一半：开域 → 建注册表 → 开服务 → 挂拦截。
+ * 当前 profile 名：`profileContext` 只在被 dsh 启动的 profile 里存在。
+ * 拿不到就返回 undefined（直接 new Context 的测试、非 profile 启动都不该因此受影响）。
+ */
+function profileOf(host: AssemblyHost): string | undefined {
+  const context = getQuietly(host, 'profileContext') as
+    | { readonly name?: unknown; readonly dir?: unknown }
+    | undefined
+  if (typeof context?.name === 'string' && context.name !== '') return context.name
+  if (typeof context?.dir === 'string' && context.dir !== '') {
+    const name = basename(context.dir)
+    if (name !== '') return name
+  }
+  return undefined
+}
+
+/**
+ * 给存储层用的日志嘴：自己加前缀、自己吞异常。
+ * 存储层的 warn 是"库太新""跳过了坏行""WAL 不可用"这类诊断，值得留痕，不值得打断装配。
+ */
+function storageLogger(host: AssemblyHost): { warn(message: string): void } {
+  return {
+    warn(message: string): void {
+      try {
+        host.logger('tool-admission').warn(`tool-admission: ${message}`)
+      } catch {
+        // 日志失败不该改变控制流。
+      }
+    },
+  }
+}
+
+/**
+ * 真正干活的那一半：算路径 → 开库 → 建注册表 → 开服务 → 挂拦截。
  *
  * 失败语义：
- * - 开域失败：`openToolAdmissionDomain` 自己退回内存并标 `degraded`，这里照常往下走；
+ * - 开库失败：`openToolAdmissionStorage` 自己退回内存并标 `degraded`，这里照常往下走；
  * - `Registry.open` 的 `ready` 失败：丢掉这个 repository、换内存重开，成功则照挂并标降级；
- * - 连内存都失败：不挂拦截、不开服务，只 warn（工具全开，符合"配坏了就是没锁"）。
+ * - 连内存都失败：不挂拦截、不开服务，只 warn（工具全开，符合"配坏了就是没锁"）；
+ * - await 之后 fiber 已被卸载（`ctx.effect` 抛 `INACTIVE_EFFECT`）：收掉 repository 再 warn，
+ *   不留半开的连接。
  */
 export async function assemble(
   ctx: AssemblyHost,
-  config: PluginConfig,
-  deps: AssembleDeps = {},
+  config: PluginConfig = DEFAULT_CONFIG,
+  deps: ApplyDeps = {},
 ): Promise<void> {
-  const open = deps.openRepository ?? openToolAdmissionDomain
-  let repository = await open({ storageDomain: ctx.storageDomain })
+  const databasePath = config.databasePath ?? defaultDatabasePath(ctx)
+  const profile = profileOf(ctx)
+  const open =
+    deps.openRepository ??
+    ((options: { readonly databasePath: string }) =>
+      openToolAdmissionStorage(
+        {
+          databasePath: options.databasePath,
+          logger: storageLogger(ctx),
+          ...(profile === undefined ? {} : { profile }),
+        },
+        deps.openDatabase === undefined ? {} : { openDatabase: deps.openDatabase },
+      ))
+
+  let repository: ToolAdmissionRepository
+  try {
+    repository = await open({ databasePath })
+  } catch (error) {
+    // 注入点自己抛（`openToolAdmissionStorage` 不会）：没有 repository 可挂，什么都不装。
+    warn(ctx, 'cannot open the tool-admission database; tools are not restricted', error)
+    return
+  }
+
   let degraded: DegradedState = repository.degraded
     ? {
         active: true,
@@ -503,7 +382,7 @@ export async function assemble(
     registry = await Registry.open(repository, ctx)
   } catch (error) {
     warn(ctx, 'registry initialization failed; retrying on in-memory storage', error)
-    // 先把坏掉的那份收回去：域被它占着，重开才不会撞 already-open。
+    // 先把坏掉的那份收回去：库可能还开着，重开才不会撞文件锁。
     await closeQuietly(repository)
     const memory = createRepository(new MemoryPersistence(), {
       degraded: true,
@@ -522,7 +401,7 @@ export async function assemble(
     degraded = { active: true, code: 'repository-init-failed', detail: describeError(error) }
   }
 
-  // 只 warn 一次：`openToolAdmissionDomain` 这次没拿到 logger，降级线留在这里统一报。
+  // 只 warn 一次：open 那条线自己不说话，降级线留在这里统一报。
   if (degraded.active) {
     warn(
       ctx,
@@ -532,35 +411,42 @@ export async function assemble(
     )
   }
 
-  // ── 注册顺序 = 卸载的逆序：关库（最后跑）→ 服务 → 配置工具 → 拦截（最先摘）──
-  ctx.effect(() => () => closeQuietly(repository), 'tool-admission: close repository')
-  ctx.provide(SERVICE, serviceOf(registry, degraded))
-  // MCP 组：一条外部组 + 一条默认预设，成员随工具表走。排在服务之后、路由之前，
-  // 卸载时它先于服务被撤（订阅没了才不会在收尾阶段往注册表里写）。
-  // 它内部不抛任何异常；组件建不起来只是少一个组，准入本身照旧。
-  await installMcpGroup(ctx, registry)
-  // HTTP 路由只能装一次（exact path 重复注册会抛），所以装配只在这里装；
-  // `./host`（编辑预设半端）不碰它。路由内部的 effect 挂在本次装配的 fiber 上，自动卸载。
-  ctx.effect(() => {
-    try {
-      installToolAdmissionHttp(ctx as unknown as Context, registry, {
-        degraded,
-        // 行配置没法下发到浏览器（boot 行只带 inject/external/immediately），
-        // 所以 UI 开关由这里读配置、经快照告诉面板。
-        ui: { showSwitcher: config.showSwitcher },
-        listTools: listToolsOf(ctx),
-      })
-    } catch (error) {
-      // 装不上路由只意味着面板读不到快照，不能反过来停掉准入本身。
-      warn(ctx, 'failed to install the HTTP route; the panel cannot read the snapshot', error)
-    }
-  }, 'tool-admission: http route')
-  // 两个配置工具是全局注册：对所有会话可见，放不放行由工具内部与编辑预设的 guard 决定。
-  ctx.effect(() => registerEditTools(ctx, registry), 'tool-admission: edit tools')
-  // 最后装闸：它的 ctx.on / tools.guard 自带 fiber effect，卸载时先于服务被摘掉。
-  installInterception(ctx, checkerOf(registry), {
-    fallbackMessage: config.fallbackMessage ?? DEFAULT_FALLBACK_MESSAGE,
-  })
+  try {
+    // ── 注册顺序 = 卸载的逆序：关库（最后跑）→ 服务 → 配置工具 → 拦截（最先摘）──
+    ctx.effect(() => () => closeQuietly(repository), 'tool-admission: close repository')
+    ctx.provide(SERVICE, serviceOf(registry, degraded))
+    // MCP 组：一条外部组 + 一条默认预设，成员随工具表走。排在服务之后、路由之前，
+    // 卸载时它先于服务被撤（订阅没了才不会在收尾阶段往注册表里写）。
+    // 它内部不抛任何异常；组件建不起来只是少一个组，准入本身照旧。
+    await installMcpGroup(ctx, registry)
+    // HTTP 路由只能装一次（exact path 重复注册会抛），所以装配只在这里装；
+    // `./host`（编辑预设半端）不碰它。路由内部的 effect 挂在本次装配的 fiber 上，自动卸载。
+    ctx.effect(() => {
+      try {
+        installToolAdmissionHttp(ctx as unknown as Context, registry, {
+          degraded,
+          // 行配置没法下发到浏览器（boot 行只带 inject/external/immediately），
+          // 所以 UI 开关由这里读配置、经快照告诉面板。
+          ui: { showSwitcher: config.showSwitcher },
+          listTools: listToolsOf(ctx),
+        })
+      } catch (error) {
+        // 装不上路由只意味着面板读不到快照，不能反过来停掉准入本身。
+        warn(ctx, 'failed to install the HTTP route; the panel cannot read the snapshot', error)
+      }
+    }, 'tool-admission: http route')
+    // 两个配置工具是全局注册：对所有会话可见，放不放行由工具内部与编辑预设的 guard 决定。
+    ctx.effect(() => registerEditTools(ctx, registry), 'tool-admission: edit tools')
+    // 最后装闸：它的 ctx.on / tools.guard 自带 fiber effect，卸载时先于服务被摘掉。
+    installInterception(ctx, checkerOf(registry), {
+      fallbackMessage: config.fallbackMessage ?? DEFAULT_FALLBACK_MESSAGE,
+    })
+  } catch (error) {
+    // 最典型的一条：await 期间 fiber 被卸载（用户瞬间关了插件），此后 `ctx.effect` 会抛
+    // `INACTIVE_EFFECT`。这时必须把库关掉——否则文件锁留在原地，重装插件只会看到 BUSY。
+    warn(ctx, 'tool admission could not finish registering; tools are not restricted', error)
+    await closeQuietly(repository)
+  }
 }
 
 /**

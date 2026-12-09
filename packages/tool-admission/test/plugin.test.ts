@@ -2,10 +2,12 @@
  * 主入口装配的测试：假 ctx 只记录"注册了什么、什么时候注册的"，不模拟 cordis 内部。
  *
  * 覆盖四件事：
- * 1. 装配等 `storageDomain`（`ctx.inject`），服务没到之前什么都不注册；
+ * 1. `apply` 返回时装配已经完成——不等 `storageDomain`、不挂任何后端；
  * 2. 装配顺序与卸载逆序（先摘闸、再撤服务、最后关库）；
  * 3. Checker 的 Connect：pre-execute 与 guard 共用同一份判定；
  * 4. 降级：存储打不开照挂拦截并只 warn 一次；`ready` 失败换内存重开。
+ *
+ * 所有用例都注入 `openRepository`，不碰真磁盘：真库的行为归 `storage.sqlite.test.ts`。
  */
 
 import { test } from 'node:test'
@@ -59,8 +61,6 @@ interface FakeHost {
   }>
   /** `tools.definitions(scope)` 收到的 scope 参数，按调用顺序。 */
   readonly definitionsScopes: unknown[]
-  /** `ctx.plugin(module, config)` 收到的挂载请求。 */
-  readonly mounted: Array<{ module: unknown; config?: unknown }>
   /** 换一份 `tools.definitions()` 的返回（模拟 MCP 接入/断开）。 */
   setTools(next: readonly { name: string; description?: string }[]): void
   /** 触发一次宿主事件（例如 `tools/change`）；没监听器返回 false。 */
@@ -80,8 +80,6 @@ interface FakeOptions {
   readonly toolsThrow?: boolean
   /** `ctx.get('agents')` 的返回；缺省表示宿主没有 agents 服务。 */
   readonly agents?: { get(id: string): unknown }
-  /** `ctx.get('storage.backend.sqlite')` 的返回；非空即"已经有人挂了 sqlite"。 */
-  readonly existingBackend?: unknown
   /** `ctx.get('dshHomePath')` 的返回；缺省表示宿主没有这个服务（走环境变量兜底）。 */
   readonly dshHomePath?: (...segments: readonly string[]) => unknown
 }
@@ -89,6 +87,9 @@ interface FakeOptions {
 /**
  * 假 ctx：`effect` / `provide` / `on` / `tools.guard` / `tools.register` 都立刻执行并记账，
  * `inject` 只记下回调——测试自己决定什么时候"依赖到货"。
+ *
+ * 这里**没有 `storageDomain`，也没有 `plugin`**：主入口不再等宿主存储设施，
+ * 存储由 `openToolAdmissionStorage` 自己开（测试里一律注入 `openRepository`，不碰真磁盘）。
  *
  * `connection` 与 `tools.definitions` 是给 http 半端与 `listTools` 钩子用的：
  * 装配会真的调用 `installToolAdmissionHttp`，所以这两块必须存在。
@@ -98,7 +99,6 @@ function fakeHost(options: FakeOptions = {}): FakeHost {
   const disposed: string[] = []
   const warnings: string[] = []
   const injected: Array<{ deps: string[]; run: () => void }> = []
-  const mounted: Array<{ module: unknown; config?: unknown }> = []
   const pending: Array<Promise<unknown>> = []
   const routes: FakeHost['routes'] = []
   const definitionsScopes: unknown[] = []
@@ -107,12 +107,6 @@ function fakeHost(options: FakeOptions = {}): FakeHost {
   const record: Recorded = { hook: undefined, guard: undefined, service: undefined, tools: [] }
 
   const host = {
-    // 只用来证明装配读到的是注入的 scope；具体 open 由 openToolAdmissionDomain 兜。
-    storageDomain: {
-      open: async () => {
-        throw new Error('测试里的 storageDomain 不该被直接打开')
-      },
-    },
     effect(body: () => () => void | Promise<void>, label = 'effect') {
       const cleanup = body()
       registrations.push({ label, run: typeof cleanup === 'function' ? cleanup : () => {} })
@@ -133,11 +127,6 @@ function fakeHost(options: FakeOptions = {}): FakeHost {
       })
       return undefined
     },
-    /** 主入口在 `storage` 到货后挂 SQLite 后端；记下收到的东西供断言。 */
-    plugin(module: unknown, config?: unknown) {
-      mounted.push({ module, config })
-      return undefined
-    },
     logger(name: string) {
       assert.equal(name, 'tool-admission')
       return {
@@ -154,10 +143,7 @@ function fakeHost(options: FakeOptions = {}): FakeHost {
     },
     get(name: string) {
       if (name === 'agents') return options.agents
-      if (name === 'storage.backend.sqlite') return options.existingBackend
       if (name === 'dshHomePath') return options.dshHomePath
-      // 看门狗只问 storageDomain；给了就说明装配已经装起来了。
-      if (name === 'storageDomain') return host.storageDomain
       return undefined
     },
     connection: {
@@ -199,7 +185,6 @@ function fakeHost(options: FakeOptions = {}): FakeHost {
     disposed,
     routes,
     definitionsScopes,
-    mounted,
     setTools(next) {
       tools = next
     },
@@ -279,30 +264,26 @@ function writeBrokenRepository(events: string[]): ToolAdmissionRepository {
   })
 }
 
-// ── 1. 等 storageDomain ──────────────────────────────────────────────────
+// ── 1. 装配不再等宿主存储 ────────────────────────────────────────────────
 
-test('apply 先挂后端、再等 storageDomain：服务没到之前不注册拦截、不开服务', async () => {
+test('apply 返回时装配已经完成：不等 storageDomain，也不再挂任何后端', async () => {
   const fake = fakeHost()
-  apply(asHost(fake.host), DEFAULT_CONFIG)
+  await apply(asHost(fake.host), DEFAULT_CONFIG, {
+    openRepository: async () => createRepository(new MemoryPersistence(), { degraded: false }),
+  })
 
   assert.deepEqual(
     fake.deps(),
-    [['storage'], ['storageDomain']],
-    '先等 storage 挂后端，再等 storageDomain；两者都不写进模块级 inject',
+    [['connection']],
+    '唯一的注入点是 HTTP 半端等 connection；storage 与 storageDomain 都不再出现在装配里',
   )
-  assert.deepEqual(fake.mounted, [], 'storage 还没到，不该挂后端')
-  assert.equal(fake.record.hook, undefined, '依赖没到不该挂主闸')
-  assert.equal(fake.record.guard, undefined, '依赖没到不该挂兜底闸')
-  assert.equal(fake.record.service, undefined, '依赖没到不该开服务')
-  assert.deepEqual(fake.record.tools, [], '依赖没到不该注册工具')
+  assert.ok(fake.record.hook, 'apply 返回后主闸已经挂上')
+  assert.ok(fake.record.guard, 'apply 返回后兜底闸已经挂上')
+  assert.ok(fake.record.service, 'apply 返回后服务已经开出来')
+  assert.deepEqual(fake.record.tools, ['config_view', 'config_edit'], '两个配置工具由主入口全局注册')
 
   await fake.activate()
-
-  assert.ok(fake.record.hook, '依赖到货后才挂主闸')
-  assert.ok(fake.record.guard, '依赖到货后才挂兜底闸')
-  assert.ok(fake.record.service, '依赖到货后才开服务')
-  assert.deepEqual(fake.record.tools, ['config_view', 'config_edit'], '两个配置工具由主入口全局注册')
-  assert.equal(fake.mounted.length, 1, '后端在 storage 到货后挂一次')
+  assert.equal(fake.routes.length, 1, 'connection 到货后装 HTTP 路由')
 })
 
 // ── 2. 装配顺序 + 卸载逆序 ───────────────────────────────────────────────
@@ -450,16 +431,22 @@ test('checkerOf 的两个接口给出同一份结果', async () => {
 
 // ── 4. 降级 ──────────────────────────────────────────────────────────────
 
-test('存储域打不开：照挂拦截，服务透出降级，且只 warn 一次', async () => {
-  const fake = fakeHost() // storageDomain.open 抛错 → openToolAdmissionDomain 退回内存
-  apply(asHost(fake.host), DEFAULT_CONFIG)
-  await fake.activate()
+test('打不开库：照挂拦截，服务透出降级，且只 warn 一次', async () => {
+  const fake = fakeHost()
+  await apply(asHost(fake.host), DEFAULT_CONFIG, {
+    // openToolAdmissionStorage 内部就是这样降级的：同接口的内存实现 + 一句原因。
+    openRepository: async () =>
+      createRepository(new MemoryPersistence(), {
+        degraded: true,
+        degradedReason: "打开 SQLite 库 'D:\\x\\admission.db' 失败：磁盘已满",
+      }),
+  })
 
   assert.ok(fake.record.hook, '降级不影响拦截')
   assert.ok(fake.record.guard, '降级不影响兜底闸')
   assert.equal(fake.record.service?.degraded.active, true)
   assert.equal(fake.record.service?.degraded.code, 'storage-open-failed')
-  assert.match(fake.record.service?.degraded.detail ?? '', /存储域|退回内存|storage/)
+  assert.match(fake.record.service?.degraded.detail ?? '', /磁盘已满/)
   assert.equal(fake.warnings.length, 1, '降级只报一次')
   assert.match(fake.warnings[0]!, /will not be saved/)
   assert.match(fake.warnings[0]!, /storage-open-failed/)
@@ -474,7 +461,7 @@ test('ready 失败：丢掉坏 repository、换内存重开，仍挂拦截并标
     openRepository: async () => broken,
   })
 
-  assert.deepEqual(events, ['broken-close'], '坏掉的那份要收回去，别一直占着域')
+  assert.deepEqual(events, ['broken-close'], '坏掉的那份要收回去，别一直占着连接')
   assert.ok(fake.record.hook, '换内存后仍然挂主闸')
   assert.ok(fake.record.guard, '换内存后仍然挂兜底闸')
   assert.equal(fake.record.service?.degraded.active, true)
@@ -485,8 +472,10 @@ test('ready 失败：丢掉坏 repository、换内存重开，仍挂拦截并标
 
 test('降级后判定照常工作：内存里的配置也能拦', async () => {
   const fake = fakeHost()
-  apply(asHost(fake.host), DEFAULT_CONFIG)
-  await fake.activate()
+  await apply(asHost(fake.host), DEFAULT_CONFIG, {
+    openRepository: async () =>
+      createRepository(new MemoryPersistence(), { degraded: true, degradedReason: '没有可用磁盘' }),
+  })
 
   const service = fake.record.service!
   assert.equal(service.degraded.active, true)
@@ -778,7 +767,9 @@ test('op:"ui"：多余字段按 strictObject 拒绝（session 对它是无意义
 
 test('apply 把行配置里的 showSwitcher 透到 HTTP 选项', async () => {
   const fake = fakeHost({ tools: [{ name: 'bash' }] })
-  apply(asHost(fake.host), { ...DEFAULT_CONFIG, showSwitcher: false })
+  await apply(asHost(fake.host), { ...DEFAULT_CONFIG, showSwitcher: false }, {
+    openRepository: async () => createRepository(new MemoryPersistence(), { degraded: false }),
+  })
   await fake.activate()
 
   // 路由已注册；从快照回包里看它有没有真的传下去。

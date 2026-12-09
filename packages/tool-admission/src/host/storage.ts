@@ -1,20 +1,22 @@
 /**
  * 工具准入存储层的入口。
  *
- * 上层只需要 `openToolAdmissionDomain(ctx)`：成功拿到真 SQLite 支撑的 Repository，
+ * 上层只需要 `openToolAdmissionStorage(options)`：成功拿到自己开的 SQLite 支撑的 Repository，
  * 失败拿到同接口的内存实现，且 `degraded` 写明原因。
+ *
  * 存储不可用不该让整个插件起不来——准入配置读不到等于"没有配置"，
- * 比根本没有准入服务好处理得多。
+ * 比根本没有准入服务好处理得多。也正因为如此，这里**不抛异常**：所有失败都变成
+ * `degraded: true` + 一句原因，由装配层统一 warn 一次（避免一处降级报两遍）。
  */
 
-import type { Domain, DomainFacility } from '@deepseek-ai/dsh-storage-domain'
-import { toolAdmissionDomain } from './storage/schema.js'
-import type { ToolAdmissionSpec } from './storage/schema.js'
-import { createRepository, DomainPersistence, MemoryPersistence } from './storage/repository.js'
+import { createRepository, MemoryPersistence } from './storage/repository.js'
 import type { ToolAdmissionRepository } from './storage/repository.js'
+import { SqlitePersistence } from './storage/sqlite.js'
+import type { SqliteDeps, SqliteLogger } from './storage/sqlite.js'
 
 export type {
   DirtyRecords,
+  Persistence,
   RepositoryOptions,
   ToolAdmissionRepository,
 } from './storage/repository.js'
@@ -28,54 +30,70 @@ export type {
   GroupStateRecord,
   RefRecord,
   SessionStateRecord,
+  ToolAdmissionTable,
 } from './storage/schema.js'
+export {
+  DEFAULT_BUSY_TIMEOUT_MS,
+  DEFAULT_OPEN_TIMEOUT_MS,
+  MEMORY_PATH,
+  SchemaVersionError,
+  SqlitePersistence,
+  StorageFailure,
+} from './storage/sqlite.js'
+export type { SqliteDeps, SqliteLogger, SqliteOpenOptions } from './storage/sqlite.js'
 
-/**
- * 只依赖真正用到的那一小块 Context。
- * 用结构类型而不是 cordis 的 `Context`：存储层不该因为宿主 Context 多一个成员就编不过，
- * 单测也能直接传 `{ storageDomain }` 而不用起一个完整的 Cordis 应用。
- */
-export interface ToolAdmissionHost {
-  /** 宿主提供的域设施；DSH 里就是 `ctx.storageDomain`。缺失即降级。 */
-  readonly storageDomain?: DomainFacility
-  /** 宿主日志；降级原因值得留痕，但不强制宿主提供。 */
-  readonly logger?: { warn(message: string): void }
+/** 打开存储需要的事实；路径已经由调用方按宿主 home 规则解析好。 */
+export interface ToolAdmissionStorageOptions {
+  /** 库文件路径，或 `:memory:`（单测与"临时库"用）。 */
+  readonly databasePath: string
+  readonly busyTimeoutMs?: number
+  readonly openTimeoutMs?: number
+  /** 当前 profile 名；只用于"同一个库被不同 profile 打开"的一次性提醒。 */
+  readonly profile?: string
+  readonly logger?: SqliteLogger
 }
+
+/** 只给单测留的注入点（注入一个必失败的打开点就能确定性触发降级）。 */
+export type ToolAdmissionStorageDeps = SqliteDeps
 
 function describeError(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }
 
 /**
- * 打开 `tool_admission` 域并返回 Repository。
- * @param host - 宿主上下文；缺失或缺 `storageDomain` 时直接走内存实现。
+ * 打开（或创建）工具准入的库并返回 Repository。
+ *
+ * @param options - 路径、超时、profile 与日志。
+ * @param deps - 单测注入的打开点；缺省动态 `import('node:sqlite')`。
  * @returns 可用的 Repository；失败时是 `degraded: true` 的内存实现。
  */
-export async function openToolAdmissionDomain(
-  host?: ToolAdmissionHost,
+export async function openToolAdmissionStorage(
+  options: ToolAdmissionStorageOptions,
+  deps: ToolAdmissionStorageDeps = {},
 ): Promise<ToolAdmissionRepository> {
-  if (host?.storageDomain === undefined) {
-    return createRepository(new MemoryPersistence(), {
-      degraded: true,
-      degradedReason: '宿主没有提供 ctx.storageDomain，已退回内存存储',
-    })
-  }
-
-  let domain: Domain<ToolAdmissionSpec> | undefined
+  let persistence: SqlitePersistence | undefined
   try {
-    domain = await host.storageDomain.open(toolAdmissionDomain)
-    return createRepository(new DomainPersistence(domain), { degraded: false })
+    persistence = await SqlitePersistence.open(
+      {
+        path: options.databasePath,
+        ...(options.busyTimeoutMs === undefined ? {} : { busyTimeoutMs: options.busyTimeoutMs }),
+        ...(options.openTimeoutMs === undefined ? {} : { openTimeoutMs: options.openTimeoutMs }),
+        ...(options.profile === undefined ? {} : { profile: options.profile }),
+        ...(options.logger === undefined ? {} : { logger: options.logger }),
+      },
+      deps,
+    )
+    return createRepository(persistence, { degraded: false })
   } catch (error) {
-    // 域已开但后续步骤失败时必须收回去：否则域名一直被占，下次 open 会报 already-open。
-    if (domain !== undefined) {
+    // 半开的连接要收回去：否则文件会一直被占着，用户重试也打不开。
+    if (persistence !== undefined) {
       try {
-        await domain.close()
+        await persistence.close()
       } catch {
         // 收尾失败不覆盖真正的失败原因。
       }
     }
-    const reason = `打开存储域 '${toolAdmissionDomain.name}' 失败：${describeError(error)}`
-    host.logger?.warn(`tool-admission: ${reason}；已退回内存存储，本次改动不会落盘`)
+    const reason = `打开 SQLite 库 '${options.databasePath}' 失败：${describeError(error)}`
     return createRepository(new MemoryPersistence(), {
       degraded: true,
       degradedReason: reason,

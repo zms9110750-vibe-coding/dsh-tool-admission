@@ -1,14 +1,13 @@
 /**
  * Repository：内存索引 + 持久化端口。
  *
- * 两条路径共用同一份实现：真 SQLite 把端口接到 `ctx.storageDomain` 打开的域上，
+ * 两条路径共用同一份实现：真后端把端口接到自己开的 SQLite 库上（`./sqlite.ts`），
  * 降级路径把端口接到内存表。这样"先落库再改内存"的次序只写一遍，
  * 不会出现"SQLite 与内存实现语义不一致"这种最难查的 bug。
  *
  * 读走内存（同步），写先 await 端口，成功后才动索引：端口拒绝时内存保持旧值。
  */
 
-import type { Domain, KvTable } from '@deepseek-ai/dsh-storage-domain'
 import {
   configKey,
   edgeKey,
@@ -27,7 +26,6 @@ import type {
   GroupStateRecord,
   RefRecord,
   SessionStateRecord,
-  ToolAdmissionSpec,
   ToolAdmissionTable,
 } from './schema.js'
 
@@ -45,11 +43,11 @@ export interface LoadedRows {
 }
 
 /**
- * 持久化端口。只有三个动作，是因为存储域本身就只提供这三个：
- * 全量快照、单行写入、按表批量删除（批量删是域层保证的一批一次落库）。
+ * 持久化端口。只有三个动作，是因为库里就只做这三件事：
+ * 全量快照、单行写入、按表批量删除（批量删在实现里是一批一个事务）。
  */
 export interface Persistence {
-  /** 同步返回当前权威状态；域层的内存就是库的镜像，读取不需要 await。 */
+  /** 同步返回当前权威状态；库里的行在打开时读进内存，读取不需要 await。 */
   load(): LoadedRows
   put(table: ToolAdmissionTable, key: string, value: unknown): Promise<void>
   deleteMany(table: ToolAdmissionTable, keys: readonly string[]): Promise<void>
@@ -118,49 +116,6 @@ export interface ToolAdmissionRepository {
   close(): Promise<void>
 }
 
-/** 真后端：端口的每个动作都落到已打开的存储域上。 */
-export class DomainPersistence implements Persistence {
-  constructor(private readonly domain: Domain<ToolAdmissionSpec>) {}
-
-  load(): LoadedRows {
-    return {
-      groups: this.rows('groups') as GroupRecord[],
-      configs: this.rows('configs') as ConfigRecord[],
-      edges: this.rows('edges') as EdgeRecord[],
-      refs: this.rows('refs') as RefRecord[],
-      dirtyEdges: this.rows('dirty_edges') as DirtyEdgeRecord[],
-      dirtyRefs: this.rows('dirty_refs') as DirtyRefRecord[],
-      dirtyConfigs: this.rows('dirty_configs') as DirtyConfigRecord[],
-      groupStates: this.rows('group_state') as GroupStateRecord[],
-      sessionStates: this.rows('session_state') as SessionStateRecord[],
-    }
-  }
-
-  async put(table: ToolAdmissionTable, key: string, value: unknown): Promise<void> {
-    await this.handle(table).put(key, value)
-  }
-
-  async deleteMany(table: ToolAdmissionTable, keys: readonly string[]): Promise<void> {
-    if (keys.length === 0) return
-    await this.handle(table).deleteMany(keys)
-  }
-
-  async close(): Promise<void> {
-    await this.domain.close()
-  }
-
-  /** 表名来自本模块的联合类型，句柄的具体行类型在这里被抹平成 unknown。 */
-  private handle(table: ToolAdmissionTable): KvTable<string, unknown> {
-    return this.domain.table(table) as unknown as KvTable<string, unknown>
-  }
-
-  private rows(table: ToolAdmissionTable): unknown[] {
-    const out: unknown[] = []
-    for (const [, value] of this.handle(table).entries()) out.push(value)
-    return out
-  }
-}
-
 /** 降级后端：同一端口的内存版，语义与真后端一致（写入立即成功）。 */
 export class MemoryPersistence implements Persistence {
   private readonly tables = new Map<ToolAdmissionTable, Map<string, unknown>>()
@@ -207,7 +162,7 @@ export class MemoryPersistence implements Persistence {
   }
 }
 
-/** 建 Repository 的可选标记；降级信息由调用方（openToolAdmissionDomain）决定。 */
+/** 建 Repository 的可选标记；降级信息由调用方（openToolAdmissionStorage）决定。 */
 export interface RepositoryOptions {
   readonly degraded: boolean
   readonly degradedReason?: string
@@ -234,8 +189,8 @@ function byText(a: string, b: string): number {
 /**
  * 唯一的实现：索引为权威读源，端口为落库出口。
  *
- * 级联删除没有跨表事务可用（存储域一次只接受一批同表删除），
- * 所以顺序固定为"子表 → 主行 → 状态"，任何一步失败都不碰内存；
+ * 级联删除没有跨表事务可用（`Persistence` 一次只接受一批同表删除；SQLite 实现里一批
+ * 是一个事务，跨调用的级联不是），所以顺序固定为"子表 → 主行 → 状态"，任何一步失败都不碰内存；
  * 库可能停在中间状态，这一点在类注释里明确，重开时以库为准。
  */
 class RepositoryImpl implements ToolAdmissionRepository {

@@ -27,7 +27,6 @@ export {
   DATABASE_SEGMENTS,
   DEFAULT_CONFIG,
   DEFAULT_FALLBACK_MESSAGE,
-  MISSING_SERVICE_WARN_MS,
   SERVICE,
   apply,
   assemble,
@@ -36,17 +35,13 @@ export {
   defaultDatabasePath,
   inject,
   listToolsOf,
-  mountStorageBackend,
-  watchStorageDomain,
 } from './host/plugin.js'
 export type {
   ApplyDeps,
   AssembleDeps,
   AssemblyHost,
-  BackendMountState,
   DegradedState,
   PluginConfig,
-  StorageBackendPlugin,
   ToolAdmissionService,
   ToolListing,
 } from './host/plugin.js'

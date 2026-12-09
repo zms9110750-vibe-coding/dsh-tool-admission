@@ -1,23 +1,18 @@
 # dsh-tool-admission 的 bundle patch。
 #
-# 三件事，按读者顺序排列（Loader 的行序不承载加载语义，激活由服务可用性驱动，
+# 两件事，按读者顺序排列（Loader 的行序不承载加载语义，激活由服务可用性驱动，
 # 见 @deepseek-ai/dsh-base/cordis.patch.yml 开头注释）：
-#   1. tool-admission  本包主入口（服务半）：运行时挂 SQLite 后端、存储、注册表、判定、
-#                      全局拦截，以及 config_view / config_edit 两个工具的全局注册；
+#   1. tool-admission  本包主入口（服务半）：存储、注册表、判定、全局拦截，
+#                      以及 config_view / config_edit 两个工具的全局注册；
 #   2. preset-...      唯一一个「工具准入编辑」预设，其 dsh-tool-admission/host 行
-#                      在编辑会话里打标记并收窄工具；
-#   3. storage-domain  覆盖既有行，把 tool_admission 域路由到 sqlite。
+#                      在编辑会话里打标记并收窄工具。
 #
-# SQLite 后端**不占独立行**：由主入口在 `ctx.inject(['storage'])` 里 `ctx.plugin(...)` 挂载。
-# 独立行会出现在插件页的「包含的组件」里（子路径没有 locale/icon，显示名回落成模块 name），
-# 而且带一个能单独关掉的开关——关掉它 `storage.backend.sqlite` 就不存在；而 `storage-domain`
-# 的 apply 会把 backend 与 routes 的值当成后端服务名去 inject
-# （@deepseek-ai/dsh-storage-domain/lib/index.js:464-477，键名由 dsh-storage 的
-# storageBackendServiceKey() 生成，形如 `storage.backend.<name>`），于是它永远等不到、
-# 整个 storageDomain 设施不挂载，我们的准入也静默不装配。内挂之后这三件事一起消失。
-#
-# 后端随主入口上下，库文件路径由主入口 Config 的 `databasePath` 决定；缺省按
-# `dshHomePath('tool-admission','admission.db')` 算，与旧行是同一个文件。
+# **本包不参与 storage-domain 路由。** 存储由主入口自己用 `node:sqlite` 打开
+# `config.databasePath` 或 `dshHomePath('tool-admission','admission.db')`：自己开库、
+# 自己建表、自己读写。上一版把 `storage-domain` 的 `routes.tool_admission` 指到 sqlite、
+# sqlite 后端又由本插件运行时挂载，结果是插件一关 `storage.backend.sqlite` 就不存在，
+# `storageDomain` 永远 pending，连带 workspace / schedule 等域全挂。现在这条耦合没有了，
+# 基础存储保持 DSH 默认（`backend: json`，见 dsh-base/cordis.patch.yml 的 storage-domain 行）。
 #
 # 预设里的技能目录用 baseUrl 解析本包：Loader 的 JavaScript 表达式在 entry 的 Cordis
 # 上下文里求值（cordis-plugin-loader/src/config/utils.ts:5-9 的 with (ctx)），而
@@ -76,14 +71,3 @@
 
           - id: tool-skill
             name: '@deepseek-ai/dsh-tool-skill'
-
-# 只把 tool_admission 域路由到 SQLite，其余域保持既有 json 后端。
-# 覆盖会整体替换该行的 config（不深合并），所以 backend 必须重述。
-#
-# `routes.tool_admission: sqlite` **不能删**：它是"把域路由到 sqlite"的唯一地方。
-# 删了不会报错，域会静默落到 `backend: json` 上，数据换了介质还看不出来。
-- id: storage-domain
-  config:
-    backend: json
-    routes:
-      tool_admission: sqlite

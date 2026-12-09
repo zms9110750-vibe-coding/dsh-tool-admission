@@ -1,25 +1,35 @@
 /**
- * 工具准入存储域的形状：域 `tool_admission` 的九张表、行类型与键编码。
+ * 工具准入存储的形状：九张逻辑表、行类型、键编码，以及物理布局（表名 + DDL）。
  *
- * 表名是会议稿（注册与权限 v0.1-1+0.1-4）「数据」一节定下的，不在这里改名；
- * 这里只负责把它们翻译成 DSH 存储域能接受的 `DomainSpec`。
+ * 表名与键编码来自会议稿（注册与权限 v0.1-1+0.1-4）「数据」一节定下的模型，不在这里改名；
+ * 这一层只负责把逻辑表翻译成 SQLite 能接受的物理表和 SQL 文本。
  *
- * 只 import type 拿 `DomainSpec`：`defineDomain` / `domainTable` 是纯工具函数，
- * 若值导入就会把只该做类型的包拖进运行时依赖，所以这里直接构造 spec 字面量。
+ * **物理表名沿用旧版 `u_tool_admission_<表>`**：上一版把同一个域落在
+ * `@deepseek-ai/dsh-storage-sqlite` 的 `u_<unit>_<table>` 布局里，行是 `(key, value)` 的 JSON 文档。
+ * 沿用同一套名字，新版打开旧库是**零拷贝认领**（建缺表 + 写自己的版本标记，行一个字节不动），
+ * 而且旧版插件仍能打开同一个文件（回滚安全）。`INSERT … SELECT` 式迁移只在改名时才有必要，
+ * 那会让回滚把迁移后的写入全部丢掉。
+ *
+ * 行形状用 zod 表达，但**只在读入时校验**：写入侧假定 Repository 传的是完整记录（它一直如此）。
  */
 
 import { z } from 'zod'
-import type { DomainSpec } from '@deepseek-ai/dsh-storage-domain'
 import type { EdgeState, Mode } from '../../shared/types.js'
 
-/** 域名单一来源；open 失败时的降级原因里也要用它，不能散落成字符串字面量。 */
-export const TOOL_ADMISSION_DOMAIN = 'tool_admission'
+/** 库格式版本；表结构/行形状改动时递增，低版本库会被认领，高版本库会被拒绝而不是写坏。 */
+export const TOOL_ADMISSION_VERSION = 2
 
 /**
- * 域格式版本；表结构改动时递增，旧库会被后端以 version-mismatch 拒绝而不是静默读坏。
- * v2：新增 `dirty_configs`（模式/话术的脏数据）；`configs` 增加了可选的 `listed`。
+ * 旧版 `dsh-storage-sqlite` 的 unit 名。
+ * 只在认领旧库时用来查 `units.version` 与在旧后端回滚时对得上，不是运行时概念。
  */
-export const TOOL_ADMISSION_VERSION = 2
+export const LEGACY_UNIT_NAME = 'tool_admission'
+
+/** 我们自己的元数据表：版本、创建时间、认领标记、上次打开的 profile。 */
+export const META_TABLE = 'admission_meta'
+
+/** 物理记录表前缀；与旧版 `u_<unit>_<table>` 逐字一致。 */
+export const RECORD_TABLE_PREFIX = 'u_tool_admission_'
 
 /** 组：组名（id）、显示名、所有者、是否可编辑、是否在工作（全局）。 */
 const groupRecordSchema = z.object({
@@ -63,7 +73,7 @@ const refRecordSchema = z.object({
  * 脏边：用户改过的条目。
  * `unset` 是**历史遗留**：旧版本拿它当"我要它无关，不管基线"的墓碑。
  * 现在「无关 = 没改过」，注册表只写 include/exclude，读入时把 `unset` 行当没改过并择机清理。
- * 这里保留三态是为了旧库能照常打开（不改域版本），不是鼓励写入。
+ * 这里保留三态是为了旧库能照常打开（不改格式版本），不是鼓励写入。
  */
 const dirtyEdgeRecordSchema = z.object({
   config: z.string(),
@@ -85,6 +95,10 @@ const dirtyRefRecordSchema = z.object({
  * 脏配置：模式与话术的覆盖层。
  * 与脏边/脏引用同一套语义：只存改过的项，锁住时不生效、解锁恢复；
  * 两个字段都可选，因此"只改了模式"不会凭空造出一条空话术覆盖。
+ *
+ * 可选字段在行里的表达方式是**键缺失**，不是 `null`：
+ * `JSON.stringify` 会丢掉值为 `undefined` 的键、保留 `null`，正好对应 zod 的
+ * `.optional()`（缺失）与 `.nullable()`（`group_state.activeConfig` 必须写 `null`）。
  */
 const dirtyConfigRecordSchema = z.object({
   config: z.string(),
@@ -106,64 +120,100 @@ const sessionStateRecordSchema = z.object({
 })
 
 /**
- * 域声明。用 `satisfies` 而不是标注 `DomainSpec`：
- * 保住每张表具体的行类型，`Domain.table()` 才能推导出正确返回值。
+ * 逻辑表名清单；它同时是 DDL、预编译语句、读入校验的唯一驱动。
+ * `as const` 保住字面量联合，漏加一张表在类型层面就编不过。
  */
-export const toolAdmissionDomain = {
-  name: TOOL_ADMISSION_DOMAIN,
-  version: TOOL_ADMISSION_VERSION,
-  tables: {
-    groups: { valueSchema: groupRecordSchema },
-    configs: { valueSchema: configRecordSchema },
-    edges: { valueSchema: edgeRecordSchema },
-    refs: { valueSchema: refRecordSchema },
-    dirty_edges: { valueSchema: dirtyEdgeRecordSchema },
-    dirty_refs: { valueSchema: dirtyRefRecordSchema },
-    dirty_configs: { valueSchema: dirtyConfigRecordSchema },
-    group_state: { valueSchema: groupStateRecordSchema },
-    session_state: { valueSchema: sessionStateRecordSchema },
-  },
-} satisfies DomainSpec
-
-/** 本域 spec 的具体类型；Repository 与持久化端口都用它而不是裸的 DomainSpec。 */
-export type ToolAdmissionSpec = typeof toolAdmissionDomain
+export const TOOL_ADMISSION_TABLES = [
+  'groups',
+  'configs',
+  'edges',
+  'refs',
+  'dirty_edges',
+  'dirty_refs',
+  'dirty_configs',
+  'group_state',
+  'session_state',
+] as const
 
 /** 合法表名联合。 */
-export type ToolAdmissionTable = keyof ToolAdmissionSpec['tables']
-
-/** 表名的运行时清单，与 spec 的键保持同一份来源。 */
-export const TOOL_ADMISSION_TABLES = Object.keys(toolAdmissionDomain.tables) as readonly ToolAdmissionTable[]
+export type ToolAdmissionTable = (typeof TOOL_ADMISSION_TABLES)[number]
 
 /**
- * 自己复查一遍域/表名。
- * 宿主侧的 `defineDomain` 会做同样的检查，但它是只该做类型的包，值导入会把它拖进运行时依赖；
- * 名写错在模块加载时就该炸，而不是等 open 时才从后端拿到一句难懂的名字错误。
+ * 每张表的行形状。读入时 `safeParse`：单行坏掉只丢那一行（见 `SqlitePersistence.load`），
+ * 不让一行脏数据把整库打进降级。
+ */
+export const TOOL_ADMISSION_SCHEMAS = {
+  groups: groupRecordSchema,
+  configs: configRecordSchema,
+  edges: edgeRecordSchema,
+  refs: refRecordSchema,
+  dirty_edges: dirtyEdgeRecordSchema,
+  dirty_refs: dirtyRefRecordSchema,
+  dirty_configs: dirtyConfigRecordSchema,
+  group_state: groupStateRecordSchema,
+  session_state: sessionStateRecordSchema,
+} satisfies Record<ToolAdmissionTable, z.ZodType>
+
+/**
+ * 物理表名。表名会直接拼进 DDL 与 SQL 文本，所以拼之前必须过 {@link assertUnitName}；
+ * 这里的输入是编译期联合类型，运行时再加一道自检（模块加载时就炸，而不是等 open）。
+ */
+export function recordTableName(table: ToolAdmissionTable): string {
+  return `${RECORD_TABLE_PREFIX}${table}`
+}
+
+/**
+ * 名字白名单：小写开头、只含小写字母/数字/下划线。
+ * 旧版宿主 `defineDomain` 做过同样的检查，但那是别人家的包；不为此加运行时依赖，自己复查。
  */
 const UNIT_NAME_RE = /^[a-z][a-z0-9_]*$/
-if (!UNIT_NAME_RE.test(TOOL_ADMISSION_DOMAIN)) {
-  throw new Error(`域 '${TOOL_ADMISSION_DOMAIN}' 不符合 ${UNIT_NAME_RE}`)
+
+function assertUnitName(name: string, label: string): void {
+  if (!UNIT_NAME_RE.test(name)) throw new Error(`${label} '${name}' 不符合 ${UNIT_NAME_RE}`)
 }
+
 for (const table of TOOL_ADMISSION_TABLES) {
-  if (!UNIT_NAME_RE.test(table)) throw new Error(`表名 '${table}' 不符合 ${UNIT_NAME_RE}`)
+  assertUnitName(table, '表名')
+  assertUnitName(recordTableName(table), '物理表名')
 }
+assertUnitName(LEGACY_UNIT_NAME, 'unit 名')
+assertUnitName(META_TABLE, '元数据表名')
 
-export type GroupRecord = z.infer<typeof groupRecordSchema>
-export type ConfigRecord = z.infer<typeof configRecordSchema>
-export type EdgeRecord = z.infer<typeof edgeRecordSchema>
-export type RefRecord = z.infer<typeof refRecordSchema>
-export type DirtyEdgeRecord = z.infer<typeof dirtyEdgeRecordSchema>
-export type DirtyRefRecord = z.infer<typeof dirtyRefRecordSchema>
-export type DirtyConfigRecord = z.infer<typeof dirtyConfigRecordSchema>
-export type GroupStateRecord = z.infer<typeof groupStateRecordSchema>
-export type SessionStateRecord = z.infer<typeof sessionStateRecordSchema>
+/**
+ * 建表的 DDL；全部 `IF NOT EXISTS`，因此对旧库是"补缺"而不是"重建"。
+ *
+ * - `STRICT`：列类型写错在写入时就报错，而不是静默存成别的类型；
+ * - `CHECK (json_valid(value))`：只对新建表生效（旧表由 `IF NOT EXISTS` 保留原样），
+ *   挡住"写进去一段不是 JSON 的字符串"这种最难从现场看出来的坏数据。
+ *
+ * 注意 SQLite 的表约束必须写在括号内，`STRICT` 是表选项、在括号之后。
+ */
+export const SCHEMA_DDL: readonly string[] = [
+  `CREATE TABLE IF NOT EXISTS "${META_TABLE}" (
+    key   TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+  ) STRICT`,
+  ...TOOL_ADMISSION_TABLES.map(
+    (table) => `CREATE TABLE IF NOT EXISTS "${recordTableName(table)}" (
+    key   TEXT PRIMARY KEY,
+    value TEXT NOT NULL,
+    CHECK (json_valid(value))
+  ) STRICT`,
+  ),
+]
 
-/** 供上层直接复用的三态类型来源，避免各处重复写字面量联合。 */
-export type { EdgeState, Mode }
+/** 旧版后端认这个库的通行证；我们只读不写（见 `SqlitePersistence` 的开库说明）。 */
+export const LEGACY_SCHEMA_TABLE = 'units'
+
+/** 可能出现在旧库里的所有本插件物理表名。 */
+export const RECORD_TABLE_NAMES: readonly string[] = TOOL_ADMISSION_TABLES.map(recordTableName)
 
 /**
  * 复合键分隔符：用 U+001F（单元分隔符）。
  * 选它是因为组名、配置名、工具名都允许普通可打印字符（配置名甚至允许 `/`），
  * 只有控制字符能保证"任何一段都不含分隔符"，键才能无歧义地拼与拆。
+ *
+ * 键同时是行主键：旧库的行就是这串字节，换了就等于全表重写。
  */
 export const KEY_SEPARATOR = '\u001F'
 
@@ -205,3 +255,16 @@ export function sessionStateKey(session: string, group: string): string {
   assertKeyPart(group, '组名')
   return `${session}${KEY_SEPARATOR}${group}`
 }
+
+export type GroupRecord = z.infer<typeof groupRecordSchema>
+export type ConfigRecord = z.infer<typeof configRecordSchema>
+export type EdgeRecord = z.infer<typeof edgeRecordSchema>
+export type RefRecord = z.infer<typeof refRecordSchema>
+export type DirtyEdgeRecord = z.infer<typeof dirtyEdgeRecordSchema>
+export type DirtyRefRecord = z.infer<typeof dirtyRefRecordSchema>
+export type DirtyConfigRecord = z.infer<typeof dirtyConfigRecordSchema>
+export type GroupStateRecord = z.infer<typeof groupStateRecordSchema>
+export type SessionStateRecord = z.infer<typeof sessionStateRecordSchema>
+
+/** 供上层直接复用的三态类型来源，避免各处重复写字面量联合。 */
+export type { EdgeState, Mode }
