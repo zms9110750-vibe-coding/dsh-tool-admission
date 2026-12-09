@@ -25,7 +25,8 @@ import type { ToolAdmissionService } from '../src/host/plugin.js'
 import { MemoryPersistence, createRepository } from '../src/host/storage/repository.js'
 import type { ToolAdmissionRepository } from '../src/host/storage.js'
 import type { PreExecuteHandler, PreToolDecision, ToolGuardHandler } from '../src/host/intercept.js'
-import type { Registry } from '../src/host/registry.js'
+import { createToolAdmissionApi } from '../src/host/api.js'
+import { Registry } from '../src/host/registry.js'
 import { markEditingAgent, unmarkEditingAgent } from '../src/host/edit/marks.js'
 
 // ── 假 ctx ───────────────────────────────────────────────────────────────
@@ -50,6 +51,8 @@ interface FakeHost {
   readonly disposed: string[]
   /** http 半端注册的路由（`connection.fetch.register`）。 */
   readonly routes: Array<{ path: string; methods: readonly string[] }>
+  /** `tools.definitions(scope)` 收到的 scope 参数，按调用顺序。 */
+  readonly definitionsScopes: unknown[]
   /** `ctx.inject` 收到的依赖列表。 */
   deps(): string[][]
   /** 让注入的依赖"到货"，并等装配跑完。 */
@@ -59,10 +62,12 @@ interface FakeHost {
 }
 
 interface FakeOptions {
-  /** `tools.definitions()` 的返回；缺省空目录。 */
+  /** `tools.definitions(scope)` 的返回；缺省空目录。 */
   readonly tools?: readonly { name: string; description?: string }[]
   /** 让 `tools.definitions()` 抛错，验证钩子的 fail-soft。 */
   readonly toolsThrow?: boolean
+  /** `ctx.get('agents')` 的返回；缺省表示宿主没有 agents 服务。 */
+  readonly agents?: { get(id: string): unknown }
 }
 
 /**
@@ -79,6 +84,7 @@ function fakeHost(options: FakeOptions = {}): FakeHost {
   const injected: Array<{ deps: string[]; run: () => void }> = []
   const pending: Array<Promise<unknown>> = []
   const routes: FakeHost['routes'] = []
+  const definitionsScopes: unknown[] = []
   const record: Recorded = { hook: undefined, guard: undefined, service: undefined, tools: [] }
 
   const host = {
@@ -121,6 +127,9 @@ function fakeHost(options: FakeOptions = {}): FakeHost {
       registrations.push({ label: `on:${event}`, run: () => {} })
       return () => {}
     },
+    get(name: string) {
+      return name === 'agents' ? options.agents : undefined
+    },
     connection: {
       fetch: {
         register(route: { path: string; methods: readonly string[] }) {
@@ -140,7 +149,8 @@ function fakeHost(options: FakeOptions = {}): FakeHost {
         registrations.push({ label: `tool:${definition.name}`, run: () => {} })
         return () => {}
       },
-      definitions() {
+      definitions(scope?: unknown) {
+        definitionsScopes.push(scope)
         if (options.toolsThrow === true) throw new Error('工具表不可用')
         return options.tools ?? []
       },
@@ -154,6 +164,7 @@ function fakeHost(options: FakeOptions = {}): FakeHost {
     warnings,
     disposed,
     routes,
+    definitionsScopes,
     deps: () => injected.map((item) => item.deps),
     async activate() {
       for (const item of injected) item.run()
@@ -171,6 +182,15 @@ function fakeHost(options: FakeOptions = {}): FakeHost {
 /** 假 ctx 只实现装配用到的那一小块，交给 cordis 的类型需要强转。 */
 function asHost(host: unknown): AssemblyHost {
   return host as AssemblyHost
+}
+
+/** 线协议请求：与 http 半端测试用同一个形状。 */
+function post(body: unknown): Request {
+  return new Request('http://127.0.0.1/api/tool-admission', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+  })
 }
 
 /** 返回 `next` 的调用次数；deny 时不该被调用。 */
@@ -453,9 +473,12 @@ test('装配装一次 HTTP 路由，并把 degraded 与 listTools 交给 http �
   assert.deepEqual(fake.routes[0]?.methods, ['POST'])
 })
 
-test('listTools 钩子：全局视图 → ToolInfo[]，MCP 前缀解析失败就当没来源，抛错折成 []', () => {
+test('listTools 钩子：有 agent 时按该 agent 的 scope 取，MCP 前缀推出来源，名字排序', () => {
+  const agent = { session: { id: 's1' } }
   const fake = fakeHost({
+    agents: { get: (id) => (id === 's1' ? agent : undefined) },
     tools: [
+      { name: 'write', description: '写文件' },
       { name: 'bash', description: '跑命令' },
       { name: 'mcp__github-bot__create_issue', description: '开 issue' },
       { name: 'mcp__microsoft_learn__search' },
@@ -465,17 +488,68 @@ test('listTools 钩子：全局视图 → ToolInfo[]，MCP 前缀解析失败就
     ],
   })
 
-  assert.deepEqual(listToolsOf(asHost(fake.host))(), [
+  assert.deepEqual(listToolsOf(asHost(fake.host))('s1'), [
     { name: 'bash', description: '跑命令' },
+    // 逐字节比较：'mcp____x' 的第五个字符是 '_'，排在 'mcp__bad' 的 'b' 之前。
+    { name: 'mcp____x' },
+    { name: 'mcp__bad' },
     { name: 'mcp__github-bot__create_issue', description: '开 issue', mcpServer: 'github-bot' },
     { name: 'mcp__microsoft_learn__search', mcpServer: 'microsoft_learn' },
-    { name: 'mcp__bad' },
-    { name: 'mcp____x' },
+    { name: 'write', description: '写文件' },
   ])
 
-  // 工具表不可用：钩子不抛，返回空数组，由 http 侧把 toolsUnavailable 置真。
-  const broken = fakeHost({ toolsThrow: true })
-  assert.deepEqual(listToolsOf(asHost(broken.host))(), [])
+  // 必须把 agent 对象本身当 scope 传下去（`ScopeKey = object`），而不是省略 scope 走全局视图。
+  assert.equal(fake.definitionsScopes.length, 1)
+  assert.equal(fake.definitionsScopes[0], agent)
+})
+
+test('listTools 钩子：没有 session、没有 agents 服务、没有 agent、取数抛错都返回 []', () => {
+  const agent = { session: { id: 's1' } }
+  const withAgents = fakeHost({ agents: { get: (id) => (id === 's1' ? agent : undefined) } })
+  assert.deepEqual(listToolsOf(asHost(withAgents.host))(), [], '没有 session 不取数')
+  assert.deepEqual(listToolsOf(asHost(withAgents.host))(''), [], '空 session 不取数')
+  assert.deepEqual(listToolsOf(asHost(withAgents.host))('other'), [], '没有对应 agent 就是空')
+  assert.deepEqual(withAgents.definitionsScopes, [], '以上三种都不该去碰工具表')
+
+  // 宿主没有 agents 服务（例如只装了 tools）：不抛、空数组。
+  const noAgents = fakeHost({ tools: [{ name: 'bash' }] })
+  assert.deepEqual(listToolsOf(asHost(noAgents.host))('s1'), [])
+
+  // definitions 抛错：钩子自己兜住。
+  const broken = fakeHost({ agents: { get: () => agent }, toolsThrow: true })
+  assert.deepEqual(listToolsOf(asHost(broken.host))('s1'), [])
+})
+
+test('snapshot：有 agent 给 toolsScope=session；没 agent 时 tools=[] 且 toolsUnavailable', async () => {
+  const agent = { session: { id: 's1' } }
+  const fake = fakeHost({
+    agents: { get: (id) => (id === 's1' ? agent : undefined) },
+    tools: [{ name: 'bash', description: '跑命令' }],
+  })
+  const listTools = listToolsOf(asHost(fake.host))
+
+  const registry = await Registry.open(
+    createRepository(new MemoryPersistence(), { degraded: false }),
+  )
+  const api = createToolAdmissionApi({ registry, getRevision: () => 1, listTools })
+
+  const withAgent = (await (await api(post({ op: 'snapshot', session: 's1' }))).json()) as {
+    data: { tools: readonly { name: string }[]; toolsUnavailable: boolean; toolsScope: string }
+  }
+  assert.equal(withAgent.data.toolsScope, 'session')
+  assert.equal(withAgent.data.toolsUnavailable, false)
+  assert.deepEqual(withAgent.data.tools, [{ name: 'bash', description: '跑命令' }])
+
+  const noSession = (await (await api(post({ op: 'snapshot' }))).json()) as typeof withAgent
+  assert.deepEqual(noSession.data.tools, [])
+  assert.equal(noSession.data.toolsUnavailable, true)
+  assert.equal(noSession.data.toolsScope, 'none', '不做全局兜底')
+
+  // 有 session 但没有 agent（例如会话还没开）：同样是"不可用"，不是"零工具"。
+  const noAgent = (await (await api(post({ op: 'snapshot', session: 'other' }))).json()) as typeof withAgent
+  assert.deepEqual(noAgent.data.tools, [])
+  assert.equal(noAgent.data.toolsUnavailable, true)
+  assert.equal(noAgent.data.toolsScope, 'none')
 })
 
 test('mcpServerOf 只认 mcp__<server>__<tool> 的前缀', () => {

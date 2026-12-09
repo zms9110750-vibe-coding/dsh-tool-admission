@@ -146,6 +146,8 @@ export interface AssemblyHost {
   inject(deps: readonly ['storageDomain'], callback: (scope: AssemblyHost) => unknown): unknown
   /** 宿主日志；只用 `warn`。 */
   logger(name: string): { warn(message: string, ...args: unknown[]): void }
+  /** 读一个服务（cordis 的 `ctx.get`）。装配层只用它取 `agents`。 */
+  get(name: string): unknown
   /** 发 `tool-admission/changed`。 */
   emit(event: 'tool-admission/changed', change: unknown): void
   readonly tools: {
@@ -325,36 +327,55 @@ export function mcpServerOf(name: string): string | undefined {
 }
 
 /**
- * `listTools` 钩子的实现：Host 全局工具视图 → 面板要的 `ToolInfo[]`。
+ * `listTools` 钩子的实现：按**会话的 agent 作用域**取"可见工具"，交成面板要的 `ToolInfo[]`。
  *
- * 取的 API 是 `@deepseek-ai/dsh-tools` 的 `ToolsService.definitions(scope?)`，
- * **省略 scope 就是 global view**（`src/index.ts:299-307`，注释原文 "omitted selects the global view"）。
- * `ToolsService.view()` 是 private，不能用；`definitions()` 是它的公开投影。
+ * 为什么不能省 scope：`ToolsService.definitions(scope?)` 省略 scope 就是 global view
+ * （`dsh-tools/src/index.ts:305`，注释原文 "omitted selects the global view"），而
+ * `dsh-web-app/cordis.patch.yml:517-612` 把 `tool-bash`/`tool-fs`/`tool-skill`/`tool-subagent*`
+ * 等行在 root 层 `disabled: true`，它们只在**预设作用域**里注册——全局视图只剩 root 那几个
+ * 工具，把它当某个会话的工具表正是上一版的误报来源。所以这里**只**按 agent 取，不退回全局。
  *
- * 钩子不抛：取不到目录、形状不对、任何异常都折成 `[]`，由 http 层把 `toolsUnavailable` 置真。
- * `readOnly/destructive/idempotent/openWorld` 在 `ToolDefinition`（= `ToolSchema`）上没有对应字段，
- * 所以一律不填；`source` 同理（定义里没有插件身份），面板按缺省处理。
+ * `scope` 的形状是 `ScopeKey = object`（`dsh-scope/src/index.ts:15`），agent 作用域的 key
+ * 就是 Agent 对象本身（`dsh-agent-loop/src/agent.ts:148-149` 的 `createScope(loopCtx, this)`），
+ * 框架自己的 `resolve()` 也是 `this.view(agent)`（`dsh-tools/src/index.ts:264-267`）。
+ * 会话 → agent：`ctx.agents.get(sessionId)`（`dsh-agent/src/index.ts:580`）。
+ *
+ * 钩子不抛：没有 session、`agents` 服务缺失、agent 不存在、`definitions` 抛错，一律 `[]`，
+ * 由 http 层把 `toolsUnavailable` 置真。
+ *
+ * 这里给的是**可见**工具，不是"本次可用"：`when` 条件项要等 `resolve()` 才知道本步是否启用。
+ * `readOnly/destructive/idempotent/openWorld` 与"所属插件"在 `ToolDefinition`（= `ToolSchema`）
+ * 上没有对应字段，所以不填、也不伪造；`mcpServer` 只按 `mcp__<server>__<tool>` 前缀推。
  */
-export function listToolsOf(host: AssemblyHost): () => readonly ToolInfo[] {
-  return () => {
-    let definitions: readonly ToolListing[]
+export function listToolsOf(host: AssemblyHost): (session?: string) => readonly ToolInfo[] {
+  return (session) => {
+    if (session === undefined || session === '') return []
     try {
-      definitions = host.tools.definitions()
+      const agents = host.get('agents') as AgentsLike | undefined
+      const agent = agents?.get?.(session)
+      if (agent === undefined) return []
+      const definitions = host.tools.definitions(agent)
+      const tools: ToolInfo[] = []
+      for (const definition of definitions) {
+        if (typeof definition?.name !== 'string' || definition.name === '') continue
+        const mcpServer = mcpServerOf(definition.name)
+        tools.push({
+          name: definition.name,
+          ...(definition.description === undefined ? {} : { description: definition.description }),
+          ...(mcpServer === undefined ? {} : { mcpServer }),
+        })
+      }
+      // 面板按名字排序展示；这里排好，客户端不用再排一次。
+      return tools.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
     } catch {
       return []
     }
-    const tools: ToolInfo[] = []
-    for (const definition of definitions) {
-      if (typeof definition?.name !== 'string' || definition.name === '') continue
-      const mcpServer = mcpServerOf(definition.name)
-      tools.push({
-        name: definition.name,
-        ...(definition.description === undefined ? {} : { description: definition.description }),
-        ...(mcpServer === undefined ? {} : { mcpServer }),
-      })
-    }
-    return tools
   }
+}
+
+/** `ctx.agents` 在装配层只需要"按会话 id 找 agent"这一件事。 */
+interface AgentsLike {
+  get(id: string): unknown
 }
 
 /** 服务对象：只读方法直连 registry，写方法原样转交；一个箭头属性都不泄漏 `this`。 */

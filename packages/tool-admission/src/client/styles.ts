@@ -238,13 +238,6 @@ export const STYLES = `
   height: 30px; border-radius: 7px; padding: 0 8px; font: inherit; font-size: 12px;
   border: 1px solid var(--dsw-alias-border-l3); background: var(--dsw-alias-bg-layer-1); color: inherit;
 }
-.ta-meta { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
-.ta-meta-btn {
-  height: 26px; border-radius: 6px; cursor: pointer; font-size: 11px;
-  border: 1px solid var(--dsw-alias-border-l2); background: var(--dsw-alias-bg-layer-2);
-}
-.ta-meta-btn.on { border-color: var(--dsw-alias-brand-primary); color: var(--dsw-alias-brand-primary); }
-.ta-meta-btn.tristate { display: flex; align-items: center; justify-content: space-between; padding: 0 8px; }
 
 .ta-error { font-size: 11px; color: var(--dsw-alias-state-error-primary); }
 

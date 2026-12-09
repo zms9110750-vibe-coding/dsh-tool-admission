@@ -17,18 +17,61 @@ interface PanelProps {
   readonly t: T
   readonly store: AdmissionStore
   readonly getLocale: () => string
+  /** 根作用域标准 prop（ui-session 提供）：会话列表与当前选中。 */
+  readonly useSessions?: UseSessions
 }
+
+/** `SessionListState` 里本面板用到的最小面。 */
+interface SessionRow {
+  readonly id: string
+  readonly retainedBy: Readonly<Partial<Record<string, number>>>
+}
+
+interface SessionListSnapshot {
+  readonly byId: Readonly<Record<string, SessionRow>>
+  readonly phase: 'pending' | 'ready'
+}
+
+/** 根作用域上的会话选择钩子（ui-session 的 `useSessions`）。 */
+type UseSessions = <S>(selector: (state: SessionListSnapshot) => S) => S
+
+/** 平台没有提供 `useSessions` 时的兜底：按"没有会话"渲染。 */
+const NO_SESSIONS: SessionListSnapshot = { byId: {}, phase: 'ready' }
+const fallbackUseSessions: UseSessions = select => select(NO_SESSIONS)
+
+/**
+ * 当前主视图正在看的会话。
+ *
+ * 这是**从 `retainedBy.mainView` 反推**，不是一等公民 API：`main` 是 root 作用域，
+ * props 里没有 `sessionId`（那只给 session / session-maybe 作用域）。这个键由
+ * ui-session 声明（`SessionReferenceSourceMap.mainView`），retain 由 workspace 导航
+ * 持有（`dsh-client-ui-workspace/src/client/navigation.ts` 的 `replaceMain`），所以
+ * 打开全局面板时不会掉。官方同款写法见：
+ * - `dsh-client-ui-cordis/src/client/CordisPanel.tsx`（一个 main slot 面板）
+ * - `dsh-client-ui-layout/src/client/DocumentTitle.tsx`
+ * 若 DSH 将来提供一等的"当前会话"入口，只需要替换这一个选择器。
+ */
+const selectCurrentSession = (state: SessionListSnapshot): string | undefined =>
+  Object.values(state.byId).find(row => (row.retainedBy.mainView ?? 0) > 0)?.id
 
 export function ToolAdmissionPanel(props: PanelProps): unknown {
   const { t, store, getLocale } = props
+  const useSessions = props.useSessions ?? fallbackUseSessions
   const state = useStoreState(store)
   const [selectedKey, setSelectedKey] = React.useState<string | null>(null)
 
-  React.useEffect(() => store.attach(), [store])
+  const currentSessionId = useSessions(selectCurrentSession)
+  // 会话变了就换 store 的视角；从有到无时 attach(undefined) 会退回"没有视角"，
+  // 旧会话的工具列表由下面的 sessionStale 挡住，不跨会话复用。
+  React.useEffect(() => store.attach(currentSessionId), [store, currentSessionId])
 
   const snapshot = state.snapshot
   // 配置可能被别处删掉：选中项找不到就回到"未选中"。
   const selected = snapshot?.configs.find(config => config.key === selectedKey) ?? null
+  // 快照不是当前会话的视角：会话刚切、新快照还在路上。工具列表不能跨会话复用。
+  const sessionStale = snapshot !== null
+    && currentSessionId !== undefined
+    && snapshot.session !== currentSessionId
 
   const write = React.useCallback(
     (request: Parameters<AdmissionStore['write']>[0], tag: string) => store.write(request, tag),
@@ -109,6 +152,8 @@ export function ToolAdmissionPanel(props: PanelProps): unknown {
         state,
         selected,
         write,
+        sessionId: currentSessionId,
+        sessionStale,
       }),
     ]
   }

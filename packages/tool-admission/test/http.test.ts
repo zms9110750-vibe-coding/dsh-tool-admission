@@ -70,6 +70,7 @@ test('snapshot：空库给用户组、空集合、默认 degraded 与不可用�
   assert.deepEqual(snapshot.active, [])
   assert.deepEqual(snapshot.tools, [])
   assert.equal(snapshot.toolsUnavailable, true)
+  assert.equal(snapshot.toolsScope, 'none')
   assert.ok(snapshot.groups.some((group) => group.id === 'user'))
 })
 
@@ -141,33 +142,52 @@ test('snapshot：degraded 与 revision 原样透出', async () => {
   assert.deepEqual(snapshot.degraded, { active: true, code: 'storage-open-failed', detail: '内存存储' })
 })
 
-test('tools：钩子提供目录时快照与 tools op 一致', async () => {
+test('tools：有 session 时钩子给出会话视角，snapshot 与 tools op 一致', async () => {
   const registry = await newRegistry()
   const tools: readonly ToolInfo[] = [
-    { name: 'shell', description: '运行命令', destructive: true },
+    { name: 'shell', description: '运行命令' },
     { name: 'mcp__github-bot__search', mcpServer: 'github-bot' },
   ]
-  const api = apiOf(registry, { listTools: () => tools })
+  const seen: Array<string | undefined> = []
+  const api = apiOf(registry, {
+    listTools: (session) => {
+      seen.push(session)
+      return tools
+    },
+  })
 
-  const snapshot = await snapshotOf(await api(post({ op: 'snapshot' })))
+  const snapshot = await snapshotOf(await api(post({ op: 'snapshot', session: 's1' })))
   assert.deepEqual(snapshot.tools, tools)
   assert.equal(snapshot.toolsUnavailable, false)
+  assert.equal(snapshot.toolsScope, 'session')
 
-  const body = (await (await api(post({ op: 'tools' }))).json()) as {
+  const body = (await (await api(post({ op: 'tools', session: 's1' }))).json()) as {
     ok: true
-    data: { tools: readonly ToolInfo[]; toolsUnavailable: boolean }
+    data: { tools: readonly ToolInfo[]; toolsUnavailable: boolean; toolsScope: 'session' | 'none' }
   }
   assert.deepEqual(body.data.tools, tools)
   assert.equal(body.data.toolsUnavailable, false)
+  assert.equal(body.data.toolsScope, 'session')
+  assert.deepEqual(seen, ['s1', 's1'])
 })
 
-test('tools：钩子缺失或抛错只标不可用，不影响整张快照', async () => {
+test('tools：没有 session 或钩子缺失/抛错一律不可用且 scope=none', async () => {
   const registry = await newRegistry()
+  const tools: readonly ToolInfo[] = [{ name: 'shell' }]
 
-  const missing = await snapshotOf(await apiOf(registry)(post({ op: 'snapshot' })))
+  // 没有 session：即使有钩子也不做全局兜底。
+  const noSession = await snapshotOf(await apiOf(registry, { listTools: () => tools })(post({ op: 'snapshot' })))
+  assert.deepEqual(noSession.tools, [])
+  assert.equal(noSession.toolsUnavailable, true)
+  assert.equal(noSession.toolsScope, 'none')
+
+  // 有 session 但钩子缺失。
+  const missing = await snapshotOf(await apiOf(registry)(post({ op: 'snapshot', session: 's1' })))
   assert.deepEqual(missing.tools, [])
   assert.equal(missing.toolsUnavailable, true)
+  assert.equal(missing.toolsScope, 'none')
 
+  // 有 session 但钩子抛错：只标记不可用，不影响快照其余字段。
   const errors: unknown[] = []
   const throwing = apiOf(registry, {
     listTools: () => {
@@ -177,10 +197,12 @@ test('tools：钩子缺失或抛错只标不可用，不影响整张快照', asy
       errors.push(error)
     },
   })
-  const snapshot = await snapshotOf(await throwing(post({ op: 'snapshot' })))
+  const snapshot = await snapshotOf(await throwing(post({ op: 'snapshot', session: 's1' })))
   assert.deepEqual(snapshot.tools, [])
   assert.equal(snapshot.toolsUnavailable, true)
+  assert.equal(snapshot.toolsScope, 'none')
   assert.equal(errors.length, 1)
+  assert.ok(snapshot.groups.some((group) => group.id === 'user'))
 })
 
 test('snapshot：brokenOf 只对有引用的配置求值', async () => {

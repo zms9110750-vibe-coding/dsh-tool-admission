@@ -44,6 +44,7 @@ function snapshotOf(configs: readonly ConfigView[]): Snapshot {
     active: [],
     tools: [],
     toolsUnavailable: false,
+    toolsScope: 'session',
   }
 }
 
@@ -214,17 +215,30 @@ test('三态循环：无关 → 包含 → 排除 → 无关', () => {
   assert.equal(nextEdge('exclude'), 'unset')
 })
 
-test('工具分组：MCP 按服务器，非 MCP 按来源，组内按名字', () => {
+test('工具分组：MCP 按服务器，其余合成一组，组内按名字', () => {
   const tools: ToolInfo[] = [
     { name: 'b', mcpServer: 'srv' },
     { name: 'a', mcpServer: 'srv' },
-    { name: 'z', source: 'core' },
+    { name: 'z' },
     { name: 'y' },
   ]
   const groups = toolGroupsOf(tools)
-  assert.deepEqual(groups.map(group => group.kind), ['source', 'source', 'mcp'])
-  assert.deepEqual(groups.map(group => group.label), ['', 'core', 'MCP · srv'])
-  assert.deepEqual(groups[2].tools.map(tool => tool.name), ['a', 'b'])
-  // 没有来源的非 MCP 工具归到空标签的组，由界面兜底成"其他"。
-  assert.deepEqual(groups[0].tools.map(tool => tool.name), ['y'])
+  assert.deepEqual(groups.map(group => group.kind), ['other', 'mcp'])
+  assert.deepEqual(groups.map(group => group.label), ['', 'MCP · srv'])
+  assert.deepEqual(groups[0].tools.map(tool => tool.name), ['y', 'z'])
+  assert.deepEqual(groups[1].tools.map(tool => tool.name), ['a', 'b'])
+})
+
+test('工具分组：没有 mcpServer 的工具不会落进任何 MCP 组', () => {
+  const tools: ToolInfo[] = [
+    { name: 'plain' },
+    { name: 'empty', mcpServer: '' },
+    { name: 'real', mcpServer: 'srv' },
+  ]
+  const groups = toolGroupsOf(tools)
+  const mcpGroups = groups.filter(group => group.kind === 'mcp')
+  assert.deepEqual(mcpGroups.map(group => group.label), ['MCP · srv'])
+  assert.deepEqual(mcpGroups[0].tools.map(tool => tool.name), ['real'])
+  const other = groups.find(group => group.kind === 'other')
+  assert.deepEqual(other?.tools.map(tool => tool.name), ['empty', 'plain'])
 })

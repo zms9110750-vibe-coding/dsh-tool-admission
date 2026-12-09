@@ -58,20 +58,19 @@ export type BrokenOf = (root: string) => BrokenView | undefined
 /**
  * 工具目录项（线协议形状）。
  *
- * 目录本身是 per-agent-scope 的，Host scope 怎么取、MCP 来源怎么解析都不是 HTTP 层的事：
- * 这一层只定义面板要读的字段，取值由 host 入口的 `listTools` 钩子提供。
- * `mcpServer` 缺省表示"不是 MCP 或前缀解析失败"——按约定，解析失败不报错、不归组。
+ * 只带 DSH 真有的字段：`ToolDefinition`（= `ToolSchema` + 执行/展示回调）里只有
+ * `name / description / parameters`，既没有 `readOnly`/`destructive`/`idempotent`/`openWorld`
+ * 之类的注解，也没有"所属插件"身份（`@deepseek-ai/dsh-tools` 的 `ToolRegistrationOptions`
+ * 只有 `when`）。所以这四项筛选与来源分组在数据层就不存在，不在这里伪造。
+ * `mcpServer` 由命名约定 `mcp__<server>__<tool>` 解析；非 MCP 或前缀解析失败时缺省。
+ *
+ * 目录本身是 per-agent-scope 的：取值由 host 入口的 `listTools` 钩子按会话提供。
  */
 export interface ToolInfo {
   readonly name: string
   readonly description?: string
   /** MCP 服务器名（`mcp__<server>__<tool>` 的 `<server>`）；非 MCP 时缺省。 */
   readonly mcpServer?: string
-  /** 右栏四个筛选位；缺省按 false 处理。 */
-  readonly readOnly?: boolean
-  readonly destructive?: boolean
-  readonly idempotent?: boolean
-  readonly openWorld?: boolean
 }
 
 /** 生效视图里的一条激活配置；`edges` 转成数组，避免 Map 序列化成 `{}`。 */
@@ -96,9 +95,15 @@ export interface Snapshot {
   readonly configs: readonly ConfigView[]
   readonly candidates: readonly CandidateView[]
   readonly active: readonly ActiveConfigView[]
-  /** 工具目录；`toolsUnavailable` 为真时为空数组，表示面板应显示"不可用"而不是"没有工具"。 */
+  /**
+   * 工具目录；`toolsUnavailable` 为真时为空数组，表示面板应显示"不可用"而不是"没有工具"。
+   * 看的是**可见**工具（`definitions`），不是"本次可用"：`when` 条件项要等 `resolve()` 才知道本步是否启用。
+   */
   readonly tools: readonly ToolInfo[]
+  /** 没有 session / 没有活动 agent / 取数失败时为真。 */
   readonly toolsUnavailable: boolean
+  /** 这次列的是谁的视角：当前会话的 agent，或"没有视角"（不做全局兜底）。 */
+  readonly toolsScope: 'session' | 'none'
   /** 坏图视图，键为「组/配置」；没有坏图或未提供 `brokenOf` 时缺省。 */
   readonly broken?: Readonly<Record<string, BrokenView>>
 }
@@ -139,8 +144,11 @@ export interface ToolAdmissionApiOptions {
   readonly degraded?: DegradedView
   /** 坏图判定；缺省时快照不带 `broken`。 */
   readonly brokenOf?: BrokenOf
-  /** 工具目录；缺省时 `tools` 为空、`toolsUnavailable` 为真。 */
-  readonly listTools?: () => readonly ToolInfo[]
+  /**
+   * 工具目录；缺省时 `tools` 为空、`toolsUnavailable` 为真。
+   * 入参是快照请求里的 `session`（可能没有）：钩子据此取该会话的 agent 作用域。
+   */
+  readonly listTools?: (session?: string) => readonly ToolInfo[]
   /** 内部错误留痕；不改变响应内容。 */
   readonly onError?: (error: unknown) => void
 }
@@ -165,6 +173,7 @@ const pingRequest = z.strictObject({
 
 const toolsRequest = z.strictObject({
   op: z.literal('tools'),
+  session: sessionSchema.optional(),
 })
 
 /**
@@ -426,7 +435,7 @@ export function createToolAdmissionApi(
         case 'ping':
           return ok({ revision: options.getRevision(), changed: options.getRevision() !== parsed.data.revision })
         case 'tools':
-          return ok(readTools(options))
+          return ok(readTools(options, parsed.data.session))
         default:
           return await handleWrite(options, degraded, parsed.data)
       }
@@ -578,7 +587,7 @@ function buildSnapshot(
   session: string | undefined,
 ): Snapshot {
   const configs = options.registry.listConfigs()
-  const tools = readTools(options)
+  const tools = readTools(options, session)
   const broken = options.brokenOf === undefined ? undefined : readBroken(configs, options.brokenOf)
 
   return {
@@ -591,6 +600,7 @@ function buildSnapshot(
     active: options.registry.activeConfigs(session).map(activeView),
     tools: tools.tools,
     toolsUnavailable: tools.toolsUnavailable,
+    toolsScope: tools.toolsScope,
     ...(broken === undefined ? {} : { broken }),
   }
 }
@@ -638,19 +648,30 @@ function readBroken(
   return found ? broken : undefined
 }
 
-/** 工具目录：钩子缺失或抛错都只是"不可用"，不影响快照其余字段。 */
-function readTools(options: ToolAdmissionApiOptions): {
+/**
+ * 工具目录：钩子缺失或抛错都只是"不可用"，不影响快照其余字段。
+ *
+ * `toolsScope` 只说"这次是谁的视角"：有 session 且真的取到了目录才是 `session`；
+ * 没有 session、钩子缺失、取数失败一律 `none`——**不做全局兜底**（全局视图只有 root 层
+ * 那几个工具，把它当成某个会话的工具表正是上一版的误报来源）。
+ *
+ * 钩子拿不到 agent 时按约定返回空数组，而"空数组"在线上和"取不到"是同一件事：都算不可用，
+ * 面板显示"不可用"而不是"没有工具"（活动会话至少会有几个内置工具，真空只可能来自没有 agent）。
+ */
+function readTools(options: ToolAdmissionApiOptions, session: string | undefined): {
   tools: readonly ToolInfo[]
   toolsUnavailable: boolean
+  toolsScope: 'session' | 'none'
 } {
-  if (options.listTools === undefined) return { tools: [], toolsUnavailable: true }
+  const none = { tools: [], toolsUnavailable: true, toolsScope: 'none' } as const
+  if (session === undefined || options.listTools === undefined) return none
   try {
-    const tools = options.listTools()
-    if (!Array.isArray(tools)) return { tools: [], toolsUnavailable: true }
-    return { tools, toolsUnavailable: false }
+    const tools = options.listTools(session)
+    if (!Array.isArray(tools) || tools.length === 0) return none
+    return { tools, toolsUnavailable: false, toolsScope: 'session' }
   } catch (error) {
     options.onError?.(error)
-    return { tools: [], toolsUnavailable: true }
+    return none
   }
 }
 

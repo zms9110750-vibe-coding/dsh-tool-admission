@@ -76,19 +76,18 @@ export interface ActiveConfigView {
 }
 
 /**
- * 工具目录项。
- * `source` 是右栏非 MCP 分组用的来源名（内置 / 插件名）；缺省时归入"其他"。
+ * 工具目录项（线协议形状）。
+ *
+ * 只有名字、说明和 MCP 服务器名：`readOnly` / `destructive` / `idempotent` /
+ * `openWorld` 与"所属插件"在 DSH 的工具定义里根本不存在（`ToolDefinition` /
+ * `ToolRegistrationOptions` 没有这些字段，`dsh-mcp-client` 也没映射 MCP annotations），
+ * 所以面板不做那四项筛选、也不按来源分组。
  */
 export interface ToolInfo {
   readonly name: string
   readonly description?: string
-  /** MCP 服务器名；非 MCP 时缺省。 */
+  /** MCP 服务器名（`mcp__<server>__<tool>` 的 `<server>`）；非 MCP 时缺省。 */
   readonly mcpServer?: string
-  readonly source?: string
-  readonly readOnly?: boolean
-  readonly destructive?: boolean
-  readonly idempotent?: boolean
-  readonly openWorld?: boolean
 }
 
 export interface DegradedView {
@@ -118,6 +117,8 @@ export interface Snapshot {
   readonly tools: readonly ToolInfo[]
   /** 为真时 `tools` 必为空：显示"不可用"，不是"没有工具"。 */
   readonly toolsUnavailable: boolean
+  /** 这次列的是谁的视角：当前会话的 agent，或"没有视角"（不做全局兜底）。 */
+  readonly toolsScope: 'session' | 'none'
   /** 键为「组/配置」；没有坏图时缺省。 */
   readonly broken?: Readonly<Record<string, BrokenView>>
 }
@@ -171,11 +172,17 @@ export interface WriteData {
   readonly key?: string
 }
 
-/** 读请求体。 */
+/**
+ * 单独刷一次工具目录。
+ *
+ * 面板主路径不用它：`snapshot` 已经带 `tools` / `toolsUnavailable` / `toolsScope`。
+ * 目录是**会话视角**的，这个 op 也一样 —— 不传 `session` 时 Host 一律回
+ * `toolsUnavailable: true` + `toolsScope: 'none'`，所以真要调就必须带上当前会话。
+ */
 export type ReadRequest =
   | { readonly op: 'snapshot'; readonly session?: string }
   | { readonly op: 'ping'; readonly revision: number }
-  | { readonly op: 'tools' }
+  | { readonly op: 'tools'; readonly session?: string }
 
 /** 写 op 的公共字段；`session` 只决定"回哪一份快照"。 */
 export interface WriteBase {

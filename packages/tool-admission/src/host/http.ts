@@ -51,8 +51,8 @@ export interface InstallToolAdmissionHttpOptions {
    * 它只折形、不重算，主机入口通常不需要传。
    */
   readonly brokenOf?: BrokenOf
-  /** 工具目录；host 入口按 Host scope 提供。缺省时快照标 `toolsUnavailable`。 */
-  readonly listTools?: () => readonly ToolInfo[]
+  /** 工具目录；钩子按会话取该会话 agent 的可见工具。缺省时快照标 `toolsUnavailable`。 */
+  readonly listTools?: (session?: string) => readonly ToolInfo[]
 }
 
 /**

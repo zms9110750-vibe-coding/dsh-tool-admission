@@ -22,11 +22,11 @@ export interface Lane {
 /** 层的全量表：键为「组/配置」。 */
 export type LevelMap = ReadonlyMap<string, number>
 
-/** 工具分组：MCP 按服务器，非 MCP 按来源。 */
+/** 工具分组：MCP 按服务器，其余合成一组。 */
 export interface ToolGroup {
-  readonly kind: 'mcp' | 'source'
+  readonly kind: 'mcp' | 'other'
   readonly key: string
-  /** 分组标题；非 MCP 且没有来源时为空串，由界面兜底成"其他"。 */
+  /** 分组标题；非 MCP 组为空串，由界面兜底成"其他"。 */
   readonly label: string
   readonly tools: readonly ToolInfo[]
 }
@@ -208,16 +208,22 @@ export function refsIntoGroup(
   return count
 }
 
-/** 工具分组：MCP 按服务器名，非 MCP 按来源；组内按工具名排序。 */
+/**
+ * 工具分组：MCP 按服务器名，其余合成"其他"一组；组内按工具名排序。
+ *
+ * 不做"按来源分组"：工具注册项没有 owner / 插件身份，线协议里也没有这个字段。
+ * @param tools - 当前会话可见的工具。
+ */
 export function toolGroupsOf(tools: readonly ToolInfo[]): ToolGroup[] {
   const groups = new Map<string, ToolGroup & { tools: ToolInfo[] }>()
   for (const tool of tools) {
-    const isMcp = tool.mcpServer !== undefined && tool.mcpServer !== ''
-    const key = isMcp ? `mcp:${tool.mcpServer}` : `src:${tool.source ?? ''}`
-    const label = isMcp ? `MCP · ${tool.mcpServer}` : (tool.source ?? '')
+    const server = tool.mcpServer
+    const isMcp = server !== undefined && server !== ''
+    const key = isMcp ? `mcp:${server}` : 'other'
+    const label = isMcp ? `MCP · ${server}` : ''
     let group = groups.get(key)
     if (group === undefined) {
-      group = { kind: isMcp ? 'mcp' : 'source', key, label, tools: [] }
+      group = { kind: isMcp ? 'mcp' : 'other', key, label, tools: [] }
       groups.set(key, group)
     }
     group.tools.push(tool)
@@ -227,7 +233,7 @@ export function toolGroupsOf(tools: readonly ToolInfo[]): ToolGroup[] {
     group.tools.sort((a, b) => a.name.localeCompare(b.name))
     result.push(group)
   }
-  // MCP 往后排，非 MCP 内部按来源名；都不按插入顺序，避免每次快照抖动。
+  // "其他"在前，MCP 组按服务器名排在后面：与删除来源分组前的顺序保持一致。
   result.sort((a, b) => {
     if (a.kind !== b.kind) return a.kind === 'mcp' ? 1 : -1
     return a.label.localeCompare(b.label)
