@@ -30,7 +30,6 @@ export type {
   GroupStateRecord,
   RefRecord,
   SessionStateRecord,
-  SubagentRuleRecord,
   ToolAdmissionTable,
 } from './storage/schema.js'
 export {

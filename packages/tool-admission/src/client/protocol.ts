@@ -136,6 +136,16 @@ export interface Snapshot {
   readonly toolsUnavailable: boolean
   /** 这次列的是谁的视角：当前会话的 agent，或"没有视角"（不做全局兜底）。 */
   readonly toolsScope: 'session' | 'none'
+  /**
+   * 这个会话是否**整体豁免**准入。
+   *
+   * 可选字段：Host 只在"带 `session` 且该会话豁免"时下发 `true`；老 Host 根本
+   * 没有这个字段，所以读的一律是 `snapshot.exempt === true`。
+   *
+   * 为什么要单列一个标志：豁免会话的 `active` 也是空数组（不套任何配置，组默认
+   * 也不套），光看 `active` 会把"整体豁免"说成"未启用"。
+   */
+  readonly exempt?: boolean
   /** 键为「组/配置」；没有坏图时缺省。 */
   readonly broken?: Readonly<Record<string, BrokenView>>
   /**

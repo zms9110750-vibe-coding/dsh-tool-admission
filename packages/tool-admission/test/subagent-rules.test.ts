@@ -1,6 +1,11 @@
 /**
- * 子代理权限（host 侧）的单元测试：规则 CRUD、名字/配置校验、三种绑定结果、
- * 运行期改规则对在线会话的重绑、`list_agents` 文本增强，以及「组默认也会被豁免」那条关键语义。
+ * 子代理权限（host 侧）的单元测试。
+ *
+ * 覆盖：规则 CRUD / 批量 upsert、名字与配置校验、绑定只走 `subagent/start`
+ * （命中 / 未命中 / null / 嵌套）、运行期改规则重绑、配置删/改名级联、
+ * `list_agents` 文本增强，以及 `delegate`（只写规则）与 HTTP 三个 op。
+ *
+ * 持久化用非降级的 `MemorySubagentStore`；真 SQLite 的行为归 `subagent-store.test.ts`。
  */
 
 import { test } from 'node:test'
@@ -8,24 +13,27 @@ import assert from 'node:assert/strict'
 import { createRepository, MemoryPersistence } from '../src/host/storage/repository.js'
 import type { ToolAdmissionRepository } from '../src/host/storage/repository.js'
 import { Registry } from '../src/host/registry.js'
-import { createToolAdmissionApi } from '../src/host/api.js'
 import { SubagentRules, assertSubagentRuleConfig, assertSubagentRuleName } from '../src/host/subagent/rules.js'
 import type { SubagentRuleHost } from '../src/host/subagent/rules.js'
-import { installListAgentsNotice, createDelegateTool } from '../src/host/subagent/tools.js'
+import { MemorySubagentStore } from '../src/host/subagent/store.js'
+import { createDelegateTool, installListAgentsNotice } from '../src/host/subagent/tools.js'
 import type { PostExecuteDecision } from '../src/host/subagent/tools.js'
+import { createToolAdmissionApi } from '../src/host/api.js'
 
 type Listener = (...args: any[]) => unknown
 
 interface Harness {
   readonly repository: ToolAdmissionRepository
   readonly registry: Registry
+  readonly store: MemorySubagentStore
   readonly rules: SubagentRules
   readonly agents: Map<string, unknown>
   readonly names: Map<string, string>
+  listens(event: string): boolean
   fire(event: string, payload: unknown): Promise<unknown>
 }
 
-/** 一套最小宿主：事件监听、agents/subagents 两个服务、内存存储。 */
+/** 一套最小宿主：事件监听、agents/subagents 两个服务、主库 + 子代理库。 */
 async function harness(): Promise<Harness> {
   const repository = createRepository(new MemoryPersistence(), { degraded: false })
   const agents = new Map<string, unknown>()
@@ -37,6 +45,7 @@ async function harness(): Promise<Harness> {
     emit() {},
     configGone: (config) => rulesRef?.onConfigGone(config) ?? Promise.resolve(),
   })
+  const store = new MemorySubagentStore(undefined, false)
 
   const host: SubagentRuleHost = {
     get(name: string) {
@@ -58,16 +67,18 @@ async function harness(): Promise<Harness> {
     },
   }
 
-  const rules = new SubagentRules(host, registry, repository)
+  const rules = new SubagentRules(host, registry, store)
   rulesRef = rules
   rules.install()
 
   return {
     repository,
     registry,
+    store,
     rules,
     agents,
     names,
+    listens: (event) => handlers.has(event),
     async fire(event, payload) {
       const listener = handlers.get(event)
       if (listener === undefined) throw new Error(`没有监听 ${event}`)
@@ -82,15 +93,7 @@ async function addConfig(registry: Registry, name: string): Promise<string> {
   return `user/${name}`
 }
 
-/** 模拟一次子代理创建（`agent/created` 的载荷）。 */
-async function createChild(h: Harness, id: string, source = 'startup'): Promise<void> {
-  await h.fire('agent/created', {
-    agent: { session: { id, header: { origin: 'subagent' } } },
-    source,
-  })
-}
-
-/** 模拟 manager 发布一个本地子代理（`subagent/start`）。 */
+/** 模拟 manager 发布一个本地子代理（`subagent/start`）：名字此时可查。 */
 async function startChild(h: Harness, id: string, name: string): Promise<void> {
   h.agents.set(id, { session: { id } })
   h.names.set(id, name)
@@ -121,9 +124,9 @@ test('规则配置：null 合法；空串、格式不对、不存在的配置都
   assert.throws(() => assertSubagentRuleConfig('user/不存在', h.registry), /配置不存在/)
 })
 
-// ── 规则 CRUD ───────────────────────────────────────────────────────────
+// ── 规则 CRUD / 批量 upsert ─────────────────────────────────────────────
 
-test('规则 CRUD：新增 → 列表 → 覆盖 → 删除；落库后重开仓库仍读得到', async () => {
+test('规则 CRUD：新增 → 列表 → 覆盖 → 删除；规则落进子代理库', async () => {
   const h = await harness()
   const key = await addConfig(h.registry, '只读')
 
@@ -133,57 +136,90 @@ test('规则 CRUD：新增 → 列表 → 覆盖 → 删除；落库后重开仓
     { name: 'scout', config: key, note: '只读侦察', online: 0 },
   )
   assert.deepEqual(h.rules.list().map((rule) => rule.name), ['scout'])
+  assert.deepEqual(
+    h.store.listRules().map((rule) => [rule.name, rule.config, rule.note]),
+    [['scout', key, '只读侦察']],
+  )
 
-  // 同名覆盖（默认语义），note 清空。
-  await h.rules.upsert({ name: 'scout', config: null, note: null })
+  // 同名覆盖（默认语义），note 保留。
+  await h.rules.upsert({ name: 'scout', config: null })
   assert.equal(h.rules.list()[0]?.config, null)
-  assert.equal(h.rules.list()[0]?.note, null)
 
-  // 删掉再删一次：第二次是 no-op。
   assert.equal(await h.rules.remove('scout'), true)
   assert.equal(await h.rules.remove('scout'), false)
   assert.deepEqual(h.rules.list(), [])
+  assert.deepEqual(h.store.listRules(), [])
 })
 
-test('规则持久化：同一个 repository 上重建规则服务能读回', async () => {
+test('批量 upsert：只写提交的键，不删未提交的；null 合法；note 保留', async () => {
   const h = await harness()
-  const key = await addConfig(h.registry, '可写')
-  await h.rules.upsert({ name: 'checker', config: key })
+  const key = await addConfig(h.registry, '只读')
+  await h.rules.upsert({ name: 'scout', config: key, note: '保留备注' })
+  await h.rules.upsert({ name: 'reviewer', config: key })
 
-  // 模拟进程重启：同一个端口上新建 Rules（构造时从 repository 全量读回）。
-  const again = new SubagentRules(
-    {
-      get: () => undefined,
-      on: () => () => {},
-      emit() {},
-      logger: () => ({ warn() {} }),
-    },
-    h.registry,
-    h.repository,
-  )
+  const written = await h.rules.setAll([
+    { name: 'scout', config: null },
+    { name: 'checker', config: key },
+  ])
   assert.deepEqual(
-    again.list().map((rule) => [rule.name, rule.config]),
-    [['checker', key]],
+    written.map((rule) => [rule.name, rule.config]),
+    [
+      ['checker', key],
+      ['reviewer', key],
+      ['scout', null],
+    ],
   )
+  assert.equal(written.find((rule) => rule.name === 'scout')?.note, '保留备注')
+  assert.equal(h.rules.get('reviewer')?.config, key, '未提交的规则不能被删掉')
 })
 
-// ── 绑定：命中 / 未命中 / null ──────────────────────────────────────────
+test('批量 upsert：非法名字/配置整体拒绝，一条都不写', async () => {
+  const h = await harness()
+  const key = await addConfig(h.registry, '只读')
+  await h.rules.upsert({ name: 'existing', config: key })
 
-test('绑定命中：delegate 预占 childId 时在 agent/created 里按名字套配置', async () => {
+  await assert.rejects(
+    h.rules.setAll([
+      { name: 'ok', config: key },
+      { name: 'bad name', config: key },
+    ]),
+    /子代理名字必须/,
+  )
+  assert.deepEqual(h.rules.list().map((rule) => rule.name), ['existing'], '非法名字不能写半张')
+
+  await assert.rejects(
+    h.rules.setAll([
+      { name: 'second', config: key },
+      { name: 'second-ok', config: 'user/不存在' },
+    ]),
+    /配置不存在/,
+  )
+  assert.deepEqual(h.rules.list().map((rule) => rule.name), ['existing'], '非法配置不能写半张')
+})
+
+// ── 绑定：只走 subagent/start ───────────────────────────────────────────
+
+test('绑定只走 subagent/start：不再监听 agent/created', async () => {
+  const h = await harness()
+  assert.equal(h.listens('subagent/start'), true)
+  assert.equal(h.listens('agent/disposed'), true)
+  assert.equal(h.listens('agent/created'), false, '旧的 childId 预占路径必须已经删掉')
+})
+
+test('绑定命中：subagent/start 时按名字套配置，并登记在线索引', async () => {
   const h = await harness()
   const key = await addConfig(h.registry, '只读')
   await h.rules.upsert({ name: 'scout', config: key })
 
-  h.rules.reserve('child-1', 'scout')
-  await createChild(h, 'child-1')
-  h.rules.release('child-1')
+  await startChild(h, 'child-1', 'scout')
 
-  assert.deepEqual(
-    h.registry.activeConfigs('child-1').map((item) => item.config.key),
-    [key],
-  )
+  assert.deepEqual(h.registry.activeConfigs('child-1').map((item) => item.config.key), [key])
   assert.equal(h.registry.isSessionExempt('child-1'), false)
   assert.equal(h.rules.onlineCount('scout'), 1)
+  assert.deepEqual(
+    h.store.listSessions().map((row) => [row.session, row.name, row.config, row.exempt]),
+    [['child-1', 'scout', key, false]],
+  )
 })
 
 test('绑定未命中：子代理会话整体豁免，组默认的白名单也不生效；lead 仍受限', async () => {
@@ -196,15 +232,10 @@ test('绑定未命中：子代理会话整体豁免，组默认的白名单也�
   assert.deepEqual(h.registry.evaluate('lead-session', 'bash'), [{ config: key }])
 
   // 未命中的子代理：没有规则 → 豁免，组默认也不套。
-  await createChild(h, 'child-1')
+  await startChild(h, 'child-1', 'someone-else')
   assert.equal(h.registry.isSessionExempt('child-1'), true)
   assert.deepEqual(h.registry.evaluate('child-1', 'bash'), [])
   assert.deepEqual(h.registry.activeConfigs('child-1'), [])
-
-  // 名字来源可用但规则里没有这个名字：保持豁免，不误套组默认。
-  await startChild(h, 'child-2', 'someone-else')
-  assert.equal(h.registry.isSessionExempt('child-2'), true)
-  assert.deepEqual(h.registry.evaluate('child-2', 'bash'), [])
   // lead 自己的会话永远不会被写成豁免。
   assert.equal(h.registry.isSessionExempt('lead-session'), false)
 })
@@ -212,23 +243,13 @@ test('绑定未命中：子代理会话整体豁免，组默认的白名单也�
 test('绑定 null 规则：命中但不激活 → 豁免，与未命中的判定结果一致', async () => {
   const h = await harness()
   await h.rules.upsert({ name: 'checker', config: null })
-  await createChild(h, 'child-1')
+  await startChild(h, 'child-1', 'checker')
   assert.equal(h.registry.isSessionExempt('child-1'), true)
   assert.deepEqual(h.registry.evaluate('child-1', 'bash'), [])
-})
-
-test('原生 subagent 路径：agent/created 先默认豁免，subagent/start 拿到名字后命中规则再套配置', async () => {
-  const h = await harness()
-  const key = await addConfig(h.registry, '只读')
-  await h.rules.upsert({ name: 'scout', config: key })
-
-  await createChild(h, 'child-1')
-  assert.equal(h.registry.isSessionExempt('child-1'), true, '创建时还不知道名字，先豁免')
-
-  await startChild(h, 'child-1', 'scout')
-  assert.deepEqual(h.registry.activeConfigs('child-1').map((item) => item.config.key), [key])
-  assert.equal(h.registry.isSessionExempt('child-1'), false)
-  assert.equal(h.rules.onlineCount('scout'), 1)
+  assert.deepEqual(
+    h.store.listSessions().map((row) => [row.config, row.exempt]),
+    [[null, true]],
+  )
 })
 
 test('嵌套子代理的名字是「父/子」：不参与规则匹配，保持豁免', async () => {
@@ -236,27 +257,7 @@ test('嵌套子代理的名字是「父/子」：不参与规则匹配，保持�
   const key = await addConfig(h.registry, '只读')
   await h.rules.upsert({ name: 'scout', config: key })
 
-  await createChild(h, 'nested')
   await startChild(h, 'nested', 'parent/scout')
-  assert.equal(h.registry.isSessionExempt('nested'), true)
-  assert.equal(h.rules.onlineCount('scout'), 0)
-})
-
-test('嵌套的 delegate 子代理同样不套规则：制造者本身是子代理时按默认豁免', async () => {
-  const h = await harness()
-  const key = await addConfig(h.registry, '只读')
-  await h.rules.upsert({ name: 'scout', config: key })
-  // 制造者在 registry 里可见、且自己也是子代理。
-  h.agents.set('parent', { session: { id: 'parent', header: { origin: 'subagent' } } })
-  h.rules.reserve('nested', 'scout')
-  await h.fire('agent/created', {
-    agent: {
-      session: { id: 'nested', header: { origin: 'subagent', parentSession: 'parent' } },
-    },
-    source: 'startup',
-  })
-  h.rules.release('nested')
-
   assert.equal(h.registry.isSessionExempt('nested'), true)
   assert.equal(h.rules.onlineCount('scout'), 0)
 })
@@ -268,7 +269,6 @@ test('改规则对在线同名子代理立即生效：A → B → null → 删�
   const a = await addConfig(h.registry, '只读')
   const b = await addConfig(h.registry, '可写')
   await h.rules.upsert({ name: 'scout', config: a })
-  await createChild(h, 'child-1')
   await startChild(h, 'child-1', 'scout')
   assert.deepEqual(h.registry.activeConfigs('child-1').map((item) => item.config.key), [a])
 
@@ -285,50 +285,84 @@ test('改规则对在线同名子代理立即生效：A → B → null → 删�
   assert.equal(h.registry.isSessionExempt('child-1'), true, '删规则 = 不命中 → 豁免')
 })
 
-test('删配置级联：指向它的规则改 config:null，在线同名子代理重绑为豁免', async () => {
+test('会话结束：在线索引随 agent/disposed 移除，规则与持久化绑定不动', async () => {
   const h = await harness()
   const key = await addConfig(h.registry, '只读')
   await h.rules.upsert({ name: 'scout', config: key })
-  await createChild(h, 'child-1')
-  await startChild(h, 'child-1', 'scout')
-  assert.deepEqual(h.registry.activeConfigs('child-1').map((item) => item.config.key), [key])
-
-  // 删除配置：注册表必须在写队列之外等完级联，所以这里立刻就能看到结果。
-  await h.registry.removeConfig({ group: 'user', name: '只读' })
-
-  assert.equal(h.rules.get('scout')?.config, null, '规则不能再指向已删除的配置')
-  assert.equal(h.registry.isSessionExempt('child-1'), true, '在线同名子代理重绑为豁免')
-  assert.deepEqual(h.registry.evaluate('child-1', 'bash'), [])
-  // note 保留，updated_at 刷新。
-  assert.equal(h.rules.get('scout')?.note, null)
-})
-
-test('改名配置级联：旧名规则同样改 config:null 并重绑（不自动跟随新名）', async () => {
-  const h = await harness()
-  const key = await addConfig(h.registry, '只读')
-  await h.rules.upsert({ name: 'scout', config: key, note: '保留备注' })
-  await createChild(h, 'child-1')
-  await startChild(h, 'child-1', 'scout')
-
-  await h.registry.renameConfig({ group: 'user', name: '只读', newName: '只读2' })
-
-  assert.equal(h.rules.get('scout')?.config, null)
-  assert.equal(h.rules.get('scout')?.note, '保留备注', '备注跟着规则走')
-  assert.equal(h.registry.isSessionExempt('child-1'), true)
-  assert.deepEqual(h.registry.activeConfigs('child-1'), [])
-})
-
-test('会话结束：在线索引随 agent/disposed 移除，规则本身不动', async () => {
-  const h = await harness()
-  const key = await addConfig(h.registry, '只读')
-  await h.rules.upsert({ name: 'scout', config: key })
-  await createChild(h, 'child-1')
   await startChild(h, 'child-1', 'scout')
   assert.equal(h.rules.onlineCount('scout'), 1)
 
   await h.fire('agent/disposed', { agent: { session: { id: 'child-1' } } })
   assert.equal(h.rules.onlineCount('scout'), 0)
   assert.equal(h.rules.get('scout')?.config, key)
+  assert.equal(h.store.listSessions().length, 1, '持久化绑定保留，resume 时复用')
+})
+
+// ── 启动回放：双向收敛 ─────────────────────────────────────────────────
+
+test('启动回放：新库有 → 补投影；新库没有的豁免投影 → 清掉', async () => {
+  const repository = createRepository(new MemoryPersistence(), { degraded: false })
+  // 上一次运行留下的投影：child-1 有配置覆盖、stale 是豁免。
+  await repository.setSessionState('child-1', 'user', 'user\u001F只读')
+  await repository.setSessionExempt('stale', 'user')
+
+  const store = new MemorySubagentStore(undefined, false)
+  // 权威库：child-1 是豁免；stale 完全没有记录。
+  await store.putSession({
+    session: 'child-1',
+    name: 'scout',
+    config: null,
+    exempt: true,
+    updated_at: '2026-01-01T00:00:00.000Z',
+  })
+
+  const registry = await Registry.open(repository, { emit() {} })
+  const rules = new SubagentRules(
+    { get: () => undefined, on: () => () => {}, emit() {}, logger: () => ({ warn() {} }) },
+    registry,
+    store,
+  )
+  rules.install()
+  await rules.whenReady()
+
+  assert.equal(registry.isSessionExempt('child-1'), true, '新库说豁免 → 覆盖旧投影')
+  assert.deepEqual(registry.activeConfigs('child-1'), [])
+  assert.equal(registry.isSessionExempt('stale'), false, '新库没有的豁免投影 → 清掉')
+})
+
+// ── 配置删/改名级联 ─────────────────────────────────────────────────────
+
+test('删配置级联：指向它的规则改 config:null，在线子代理重绑为豁免', async () => {
+  const h = await harness()
+  const key = await addConfig(h.registry, '只读')
+  await h.rules.upsert({ name: 'scout', config: key })
+  await startChild(h, 'child-1', 'scout')
+  assert.deepEqual(h.registry.activeConfigs('child-1').map((item) => item.config.key), [key])
+
+  await h.registry.removeConfig({ group: 'user', name: '只读' })
+
+  assert.equal(h.rules.get('scout')?.config, null)
+  assert.equal(h.registry.isSessionExempt('child-1'), true)
+  assert.deepEqual(h.registry.evaluate('child-1', 'bash'), [])
+  assert.deepEqual(
+    h.store.listSessions().map((row) => [row.config, row.exempt]),
+    [[null, true]],
+    '权威库里的会话绑定也要收敛为豁免',
+  )
+})
+
+test('改名配置级联：旧名规则改 config:null 并重绑（不自动跟随新名）', async () => {
+  const h = await harness()
+  const key = await addConfig(h.registry, '只读')
+  await h.rules.upsert({ name: 'scout', config: key, note: '保留备注' })
+  await startChild(h, 'child-1', 'scout')
+
+  await h.registry.renameConfig({ group: 'user', name: '只读', newName: '只读2' })
+
+  assert.equal(h.rules.get('scout')?.config, null)
+  assert.equal(h.rules.get('scout')?.note, '保留备注')
+  assert.equal(h.registry.isSessionExempt('child-1'), true)
+  assert.deepEqual(h.registry.activeConfigs('child-1'), [])
 })
 
 // ── `list_agents` 文本增强 ──────────────────────────────────────────────
@@ -364,7 +398,6 @@ test('list_agents 增强：命中与等待使用两段；只对匹配的工具�
   await h.rules.upsert({ name: 'scout', config: key })
   await h.rules.upsert({ name: 'reviewer', config: key })
   await h.rules.upsert({ name: 'checker', config: null })
-  await createChild(h, 'child-1')
   await startChild(h, 'child-1', 'scout')
 
   const notice = noticeHarness(h)
@@ -417,60 +450,97 @@ test('list_agents 增强：后续监听器 block 的结果不改写', async () =
   assert.equal(decision, blocked)
 })
 
-// ── `delegate` 工具 ─────────────────────────────────────────────────────
+// ── `delegate` 工具：只写规则 ───────────────────────────────────────────
 
-/** `delegate.execute` 的最小 exec：一个父 agent 与一个未取消的 signal。 */
-function delegateExec(): unknown {
-  return { agent: { session: { id: 'lead' } }, signal: new AbortController().signal }
+function delegateExec(origin?: 'subagent'): unknown {
+  return { agent: { session: { header: origin === undefined ? {} : { origin } } } }
 }
 
-test('delegate：名字没登记时直接报错，且不创建子代理', async () => {
-  const h = await harness()
-  let started = 0
-  const tool = createDelegateTool(h.rules, {
-    get: () => ({ startActivation: async () => { started += 1; return { name: 'scout' } } }),
-  }, 'spawn')
-
-  await assert.rejects(
-    async () => await tool.execute({ name: 'ghost', prompt: '做点事' }, delegateExec() as never),
-    /没有登记名为「ghost」的子代理规则/,
-  )
-  assert.equal(started, 0)
-})
-
-test('delegate：命中规则时预占 childId 派发，agent/created 立刻绑定，返回 started subagent <name>', async () => {
+test('delegate：一次写多条规则（含 null），返回写后的整张表', async () => {
   const h = await harness()
   const key = await addConfig(h.registry, '只读')
-  await h.rules.upsert({ name: 'scout', config: key })
+  const tool = createDelegateTool(h.rules)
 
-  let request: any
-  const tool = createDelegateTool(h.rules, {
-    get: () => ({
-      getProvider: () => ({}),
-      async startActivation(input: any) {
-        request = input
-        // 模拟 manager 在 `startActivation` 内部发布子代理（工具此刻已预占 childId）。
-        await createChild(h, input.childId)
-        return { name: input.name }
-      },
-    }),
-  }, 'spawn')
+  const value = await tool.execute(
+    { rules: { scout: key, checker: null } },
+    delegateExec() as never,
+  ) as { rules: readonly { name: string; config: string | null }[] }
 
-  const value = await tool.execute({ name: 'scout', prompt: '看看日志' }, delegateExec() as never)
-  assert.deepEqual(value, { kind: 'activation', name: 'scout' })
-  assert.equal(request.provider, 'spawn')
-  assert.equal(request.delivery, 'parent')
-  assert.equal(request.label, 'scout')
-  assert.equal(request.name, 'scout')
-  assert.deepEqual(request.prompt, [{ type: 'text', text: '看看日志' }])
-  assert.match(request.childId, /^[0-9a-f-]{36}$/)
-  assert.deepEqual(h.registry.activeConfigs(request.childId).map((item) => item.config.key), [key])
+  assert.deepEqual(
+    value.rules.map((rule) => [rule.name, rule.config]),
+    [
+      ['checker', null],
+      ['scout', key],
+    ],
+  )
+  assert.deepEqual(
+    h.store.listRules().map((rule) => [rule.name, rule.config]),
+    [
+      ['checker', null],
+      ['scout', key],
+    ],
+  )
 
-  // `finally` 释放预占：再创建同名会话不会误绑。
-  assert.equal((h.rules as unknown as { pendingNames: Map<string, string> })['pendingNames'].size, 0)
+  // 渲染：不再出现 `started subagent`，而是规则表。
+  const rendered = tool.output.render(undefined, value as never)
+  const text = rendered.map((block) => (block.type === 'text' ? block.text : '')).join('\n')
+  assert.match(text, /子代理规则（2）：/)
+  assert.match(text, /scout\s+→ user\/只读/)
+  assert.match(text, /checker\s+→ 未激活/)
 })
 
-// ── HTTP op：rules / addRule / removeRule ───────────────────────────────
+test('delegate：非法名字/配置整体拒绝，一条都不写', async () => {
+  const h = await harness()
+  const key = await addConfig(h.registry, '只读')
+  await h.rules.upsert({ name: 'existing', config: key })
+  const tool = createDelegateTool(h.rules)
+
+  await assert.rejects(
+    async () => await tool.execute(
+      { rules: { scout: key, 'bad name': key } },
+      delegateExec() as never,
+    ),
+    /子代理名字必须/,
+  )
+  await assert.rejects(
+    async () => await tool.execute(
+      { rules: { scout: key, checker: 'user/不存在' } },
+      delegateExec() as never,
+    ),
+    /配置不存在/,
+  )
+  assert.deepEqual(h.rules.list().map((rule) => rule.name), ['existing'])
+})
+
+test('delegate：旧形状（name/prompt）与非对象 rules 都被拒绝', async () => {
+  const h = await harness()
+  await addConfig(h.registry, '只读')
+  const tool = createDelegateTool(h.rules)
+
+  await assert.rejects(
+    async () => await tool.execute({ name: 'scout', prompt: '做点事' }, delegateExec() as never),
+    /不接受参数「name」/,
+  )
+  await assert.rejects(
+    async () => await tool.execute({ rules: 'user/只读' }, delegateExec() as never),
+    /必须是对象/,
+  )
+  await assert.rejects(
+    async () => await tool.execute({ rules: { scout: 42 } }, delegateExec() as never),
+    /必须是「组\/配置」字符串或 null/,
+  )
+})
+
+test('delegate：子代理会话不能改规则', async () => {
+  const h = await harness()
+  const tool = createDelegateTool(h.rules)
+  await assert.rejects(
+    async () => await tool.execute({ rules: {} }, delegateExec('subagent') as never),
+    /子 AI 不能修改子代理规则/,
+  )
+})
+
+// ── HTTP op ─────────────────────────────────────────────────────────────
 
 const ENDPOINT = 'http://127.0.0.1/api/tool-admission'
 
@@ -482,7 +552,7 @@ function post(body: unknown): Request {
   })
 }
 
-test('HTTP rules op：列表、addRule、removeRule 都走现有信封与 zod 校验', async () => {
+test('HTTP rules op：rules / setRules / addRule / removeRule 都走现有信封与 zod 校验', async () => {
   const h = await harness()
   const key = await addConfig(h.registry, '只读')
   const api = createToolAdmissionApi({ registry: h.registry, getRevision: () => 1, rules: h.rules })
@@ -493,39 +563,52 @@ test('HTTP rules op：列表、addRule、removeRule 都走现有信封与 zod �
   }
   assert.deepEqual(empty.data.rules, [])
 
-  const added = (await (await api(post({ op: 'addRule', name: 'scout', config: key }))).json()) as {
+  // 批量 upsert：两条一起写。
+  const batch = (await (await api(post({ op: 'setRules', rules: { scout: key, checker: null } }))).json()) as {
     ok: true
-    data: { rule: { name: string; config: string | null }; rules: readonly { name: string }[] }
+    data: { rules: readonly { name: string; config: string | null }[] }
   }
   assert.deepEqual(
-    { name: added.data.rule.name, config: added.data.rule.config },
-    { name: 'scout', config: key },
+    batch.data.rules.map((rule) => [rule.name, rule.config]),
+    [
+      ['checker', null],
+      ['scout', key],
+    ],
   )
-  assert.deepEqual(added.data.rules.map((rule) => rule.name), ['scout'])
+
+  // setRules 不删未提交的规则。
+  const more = (await (await api(post({ op: 'setRules', rules: { reviewer: key } }))).json()) as {
+    ok: true
+    data: { rules: readonly { name: string }[] }
+  }
+  assert.deepEqual(more.data.rules.map((rule) => rule.name), ['checker', 'reviewer', 'scout'])
+
+  // 单项接口保留。
+  const added = (await (await api(post({ op: 'addRule', name: 'extra', config: key }))).json()) as {
+    ok: true
+    data: { rule: { name: string; config: string | null } }
+  }
+  assert.deepEqual({ name: added.data.rule.name, config: added.data.rule.config }, { name: 'extra', config: key })
 
   // 非法名字 → 400 invalid；非法/不存在的配置 → 404 not-found。
   const badName = await api(post({ op: 'addRule', name: 'Lead', config: null }))
   assert.equal(badName.status, 400)
   assert.equal(((await badName.json()) as { error: { code: string } }).error.code, 'invalid')
 
-  const badConfig = await api(post({ op: 'addRule', name: 'ghost', config: 'user/不存在' }))
+  const badConfig = await api(post({ op: 'setRules', rules: { ghost: 'user/不存在' } }))
   assert.equal(badConfig.status, 404)
   assert.equal(((await badConfig.json()) as { error: { code: string } }).error.code, 'not-found')
 
-  // 缺 config 字段按 zod 拒绝（config 必填但可为 null）。
-  const missingConfig = await api(post({ op: 'addRule', name: 'scout' }))
-  assert.equal(missingConfig.status, 400)
-  assert.equal(
-    ((await missingConfig.json()) as { error: { code: string } }).error.code,
-    'invalid-request',
-  )
+  // 缺 rules 字段按 zod 拒绝。
+  const missing = await api(post({ op: 'setRules' }))
+  assert.equal(missing.status, 400)
+  assert.equal(((await missing.json()) as { error: { code: string } }).error.code, 'invalid-request')
 
   const removed = (await (await api(post({ op: 'removeRule', name: 'scout' }))).json()) as {
     ok: true
     data: { removed: boolean; rules: readonly unknown[] }
   }
   assert.equal(removed.data.removed, true)
-  assert.deepEqual(removed.data.rules, [])
 })
 
 test('HTTP rules op：没有规则服务时折成信封错误，不抛', async () => {
@@ -536,6 +619,8 @@ test('HTTP rules op：没有规则服务时折成信封错误，不抛', async (
   assert.equal(rules.status, 500)
   assert.equal(((await rules.json()) as { error: { code: string } }).error.code, 'internal')
 
-  const add = await api(post({ op: 'addRule', name: 'scout', config: null }))
-  assert.equal(add.status, 500)
+  const add = await api(post({ op: 'setRules', rules: null }))
+  assert.equal(add.status, 400, 'zod 先拒非法 payload')
+  const missing = await api(post({ op: 'setRules', rules: {} }))
+  assert.equal(missing.status, 500)
 })

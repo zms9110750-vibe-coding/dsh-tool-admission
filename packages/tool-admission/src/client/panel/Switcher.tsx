@@ -18,6 +18,8 @@
  * 左边缘算，开菜单时量一次、开着期间 resize 重量。
  *
  * 只列用户组的候选配置 + 第一项「未启用」；没有标题、说明、不可点提示行。
+ * 当前会话**整体豁免**时第一项改叫「整体豁免」并保持选中——豁免会话不套任何
+ * 配置，说成"未启用"会误导（线上两者都是 `active: []`，靠 `snapshot.exempt` 区分）。
  * 切换失败：菜单保持展开、原状态不变，错误只走面板的文字（这里不加）。
  */
 
@@ -26,6 +28,7 @@ import { createPortal } from 'react-dom'
 import type { AdmissionStore } from '../store'
 import type { T } from '../locales'
 import { USER_GROUP, switcherVisible } from '../view'
+import { isExemptView } from '../session-scope'
 import type { MenuPlacement } from '../menu-placement'
 import { placeMenu } from '../menu-placement'
 import { useStoreState } from '../ui'
@@ -166,10 +169,14 @@ export function SessionSwitcher(props: SwitcherProps): unknown {
   const candidates = (snapshot?.candidates ?? []).filter(candidate => candidate.group === USER_GROUP)
   const activeKey = snapshot?.active.find(item => item.group === USER_GROUP)?.config.key ?? null
   const active = candidates.find(candidate => `${candidate.group}/${candidate.name}` === activeKey) ?? null
-  const label = active === null ? t('switcher.none') : active.display
+  // 豁免会话里"没有生效配置"不是"未启用"：它根本没套任何配置（组默认也不套）。
+  // 两者在线上都是 `active: []`，只有 `snapshot.exempt` 能区分。
+  const exempt = isExemptView(snapshot)
+  const noneLabel = exempt ? t('switcher.exempt') : t('switcher.none')
+  const label = active === null ? noneLabel : active.display
 
   const rows: MenuRow[] = [
-    { key: '__off', name: null, label: t('switcher.none'), checked: activeKey === null },
+    { key: '__off', name: null, label: noneLabel, checked: activeKey === null },
     ...candidates.map(candidate => ({
       key: candidate.name,
       name: candidate.name,
@@ -186,6 +193,13 @@ export function SessionSwitcher(props: SwitcherProps): unknown {
   }
 
   const choose = async (name: string | null): Promise<void> => {
+    // 「整体豁免」这一行是**已经选中**的：Host 的 `setActive(session, user, null)`
+    // 会顺手清掉豁免（让会话回落到组默认），所以点了它必须什么都不发，否则
+    // 用户点一下"当前项"就把子代理从豁免变成受管。
+    if (exempt && name === null) {
+      closeAndRefocus()
+      return
+    }
     const done = await store.write({ op: 'setActive', group: USER_GROUP, name }, 'switcher.active')
     // 失败：菜单保持展开、原状态不变；错误提示走面板，这里不加任何文字。
     if (done === null) return

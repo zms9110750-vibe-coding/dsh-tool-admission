@@ -38,7 +38,7 @@
 
 1. 建父目录（0700）+ 独占创建库文件（0600，已存在则沿用）；
 2. `journal_mode = WAL`、`synchronous = NORMAL`、`busy_timeout`（开库 1.5 s，常态 5 s）；
-3. 一个事务里建缺表（`u_tool_admission_<表>` 十张 + `admission_meta`）、认领旧库、检查版本；
+3. 一个事务里建缺表（`u_tool_admission_<表>` 九张 + `admission_meta`）、认领旧库、检查版本；
 4. 全量读入内存（Repository 之后只读内存，写才落库）。
 
 **旧库是"认领"不是"迁移"。** 上一版把同一个域落在 `@deepseek-ai/dsh-storage-sqlite` 的 `u_<unit>_<table>` 布局里，本版沿用同一套物理表名与 JSON 行格式：打开旧库只补缺表 + 写自己的版本标记（`admission_meta`），**行一个字节不动**；`PRAGMA user_version` 与旧后端的 `units` 表也不改写，所以回滚到旧版仍能打开同一个文件。
@@ -49,8 +49,17 @@
 
 **打不开就降级，绝不让插件起不来。** 权限、磁盘满、`node:sqlite` 不存在、版本太新、路径指错库——全部退到同接口的内存实现，`degraded.active = true`，面板顶部提示「存储不可用，这次的改动不会保存」，日志里一条 warn。准入判定照常工作，只是本次进程内的改动不落盘。
 
-### 2.1 备份、进程被杀、多实例
+### 2.1 子代理库（`subagents.db`，独立文件）
 
+子代理权限的数据**不跟准入配置共用一个库**，便于单独备份/删除：
+
+- 路径：`config.subagentDatabasePath`，缺省 `dshHomePath('tool-admission','subagents.db')`（`~/.dsh/tool-admission/subagents.db`；设了 `DSH_HOME` 就在 `$DSH_HOME/...`）。主库的 `databasePath` 不影响它。
+- 表：`subagent_rules(name PK, config, note, updated_at)`、`subagent_sessions(session PK, name, config, exempt, updated_at)`、`subagent_meta(key, value)`；版本号在 `subagent_meta.schema_version`（当前 1）。
+- 打开参数与主库同一套（动态 `import('node:sqlite')`、WAL、`busy_timeout`、0600 文件）；**版本比插件新** → 拒绝打开并降级，日志一条 warn。
+- 打不开就降级：**规则为空、新的绑定不生效**（已有投影按上次回放保留），但绝不让插件装配失败；本次进程里对规则的修改只进内存。
+- 权威数据在新库；`admission.db` 的 `session_state` 只是准入判定要同步读的**投影**（豁免投影是 `config:null` 的行）。启动时按新库回放：新库有、投影没有就补；新库没有的豁免投影就清掉。投影写失败只 warn，不回滚新库，下次启动回放补上。
+
+### 2.2 备份、进程被杀、多实例
 - **WAL 三件套**：进程运行时 `admission.db` 旁边还有 `admission.db-wal` 与 `admission.db-shm`（实测：打开并写一行后三件套齐全，`-wal` 约 20 KB）。**只拷 `.db` 会缺最近的提交**，甚至拷到一个不一致的中间态。要备份就：停掉 DSH 后拷 `admission.db*`（正常关闭会 checkpoint 并删掉 `-wal`/`-shm`，那时只剩 `.db`），或用 `sqlite3 admission.db "VACUUM INTO 'backup.db'"`（在线、单文件、完整）。反过来，删库也要三件一起删，否则残留的 `-wal` 会让旧数据"复活"。
 - **进程被杀 / 崩溃**：WAL + `synchronous = NORMAL` 下，**已提交的事务不会因为进程被杀而丢**，库始终一致；只有掉电 / 内核崩溃可能丢最后几条提交。要更强就改 `FULL`，代价是写入慢 2–5 倍，对配置数据不值。
 - **两个进程开同一个库**：不会损坏，靠 `busy_timeout` 排队（超时就报保存失败，不静默丢弃）；但两个进程各自持有一份"打开时读入"的内存镜像、互相看不到对方的写入——**后写的覆盖先写的**，被删掉的配置也可能被另一个进程的整组重投写回。插件检测到别的连接写入时会 warn 一次。同一个 `DSH_HOME` 只跑一个 DSH 进程是使用前提。
@@ -98,7 +107,7 @@ npm run build:client    # esbuild → lib/client.js
 
 **编辑预设**：新建会话时在预设列表里选「工具准入编辑」（id `tool-admission-config-edit`，order 10）。它只在会话创建时生效，任务中途换不了。
 
-**子代理规则**：host 侧维护一张「子代理名字 → 准入配置」的登记表。登记后用 `delegate(name, prompt)` 派出的同名子代理受那条配置约束；`config: null` 表示登记但不激活。子代理会话默认**整体豁免**（组默认的配置也不套），命中带配置的规则才改成会话级覆盖；`lead` 自己的会话永远不豁免。原生 `subagent` 工具保持原样，但带同名的子代理一样按规则绑定。改/删规则对在线同名子代理立即生效；配置被删除或改名时，指向它的规则自动改成「未激活」并对在线同名子代理重绑。名字用 DSH 的规则（小写、1–32 位、字母开头、字母/数字/连字符，不能是 `lead`）。HTTP：`rules` / `addRule` / `removeRule`。
+**子代理规则**：host 侧维护一张「子代理名字 → 准入配置」的登记表（数据在独立的 `subagents.db`，见 2.1）。模型用 `delegate({ rules })` 批量写规则——**它只定义规则、不派发子代理**；派发仍用原生 `subagent`。原生 `subagent` 建立子会话时（`subagent/start`），按名字查表：命中带配置的规则 → 写该会话的会话级覆盖；命中 `config: null` / 未命中 / 嵌套名字（`父/子`）→ 写**整体豁免**（组默认的配置也不套）；`lead` 自己的会话永远不豁免。改/删规则对在线同名子代理立即生效；配置被删除或改名时，指向它的规则自动改成「未激活」并对在线同名子代理重绑。`delegate` 只 upsert 提交的名字，不会删除其它规则；名字用 DSH 的规则（小写、1–32 位、字母开头、字母/数字/连字符，不能是 `lead`）。HTTP：`rules` / `setRules` / `addRule` / `removeRule`。
 
 **数据在哪**：`~/.dsh/tool-admission/admission.db`；设了 `DSH_HOME` 就在 `$DSH_HOME/tool-admission/admission.db`。备份记得连 `-wal` / `-shm` 一起（第 2.1 节）。
 
@@ -115,6 +124,7 @@ npm run build:client    # esbuild → lib/client.js
 | 脏数据 | 你对基线做的一层持久化覆盖；只看「存没存过」，不比对值。 |
 | 锁 | 来源把组锁住 → 组内配置只读；脏覆盖仍在、仍可重置，只是不参与解析。 |
 | 激活 | 某个组里选中哪条配置。切换器写的是当前会话的覆盖，新会话默认「未启用」。 |
+| 豁免 | 子代理会话级：任何配置都不套（连组默认也不套）。权威在 `subagents.db`，判定读 `session_state` 里的 `config:null` 投影。 |
 | 不工作 | 组的全局开关，拨掉后它的激活配置在任何会话里都不参与判定。 |
 | 候选 | 只有用户配置能开；开了才会出现在切换器里。 |
 | 拒绝话术 | 拦下时对模型说的话；认 `{tool}` 与 `{config}` 两个占位，不写就用兜底那句。 |
@@ -155,8 +165,8 @@ npm run build:client    # esbuild → lib/client.js
 6. **「用户」组的显示名只有中文**——英文界面下仍显示「用户」。
 7. **面板打开不自动选中配置**——右栏停在「未选中配置」，要手动点一条。
 8. **没在真机安装验证**——本文第 2、3、4 节的位置描述与第 9 节的排错现象，等装机后逐条核对。
-9. **`delegate` 只支持本地 subagent provider**——它预占 `childId` 以便在 `agent/created` 里严格绑定，只有 `spawn` / `fork` 这类 `prepareContinuable` 后端接受预占；把 `subagentProvider` 配成 `acp` 这类外部 provider 会报 `reserved child ids require a local backend`。原生 `subagent` 不受这条限制。
-10. **子代理的豁免/绑定行按会话落库**——每个子代理会话在 `session_state` 里一行（豁免行 `config:null`），会话结束时**不清理**，resume 时复用；量级是「每个子代理会话一行」。
+9. **子代理库打不开时绑定不生效**——`subagents.db` 拒绝打开（版本太新/权限/磁盘）会降级成"规则为空、绑定不生效"，此时子代理会话回落到组默认，而不是豁免。
+10. **子代理会话绑定按会话落库**——`subagent_sessions` 每个子代理会话一行（`subagent_sessions` 不随 `agent/disposed` 删除），resume 时复用；`admission.db` 的 `session_state` 里对应一条投影行。量级是「每个子代理会话一行」。
 
 ## 8. 开发
 
@@ -166,6 +176,7 @@ npm run build:client    # esbuild → lib/client.js
 |---|---|
 | `src/host/` | 装配与存储入口（`plugin.ts`）、注册表与判定（`registry.ts`、`registry/`）、执行期拦截（`intercept.ts`）、话术拼接（`messages.ts`）、HTTP 路由（`http.ts`、`api.ts`）、存储（`storage.ts`、`storage/schema.ts`、`storage/sqlite.ts`、`storage/repository.ts`） |
 | `src/host/edit/` | 编辑预设半端：`config_view` / `config_edit` 两个工具、编辑会话标记、预设内的工具收窄 |
+| `src/host/subagent/` | 子代理权限：独立库（`store.ts`）、规则与绑定（`rules.ts`）、`delegate` 与 `list_agents` 增强（`tools.ts`） |
 | `src/client/` | 三栏面板（`panel/`）、输入框卡片外侧的切换器、共用 store、线协议与纯视图计算 |
 | `src/shared/` | 纯数据契约（边、模式、引用、判定结果），不依赖 DSH、不做 I/O |
 
@@ -213,7 +224,7 @@ npm test              # tsc -p tsconfig.test.json → lib-test/，再 node --tes
 
 **事件**：`tool-admission/changed`，一次成功写发一条；载荷里有 `kind`（`group-registered` / `config-edited` / `activated` / `locked` 等）、`group`、`config`、`session`、`field`、`target`。
 
-**只走 HTTP 的那半**（`/api/tool-admission`，面板用）：`addConfig`、`setListed`、`renameConfig`、`removeConfig`、`clearRefOverride`、`clearEdgeOverride` 这六个只在 HTTP 面上，进程内服务没有对应方法；子代理规则的 `rules` / `addRule` / `removeRule` 同样只在 HTTP 面上。反过来，`registerGroup`、`registerProvider` 与加锁（`registerGroup` 返回的句柄上的 `lock`）**不暴露在 HTTP 上**。
+**只走 HTTP 的那半**（`/api/tool-admission`，面板用）：`addConfig`、`setListed`、`renameConfig`、`removeConfig`、`clearRefOverride`、`clearEdgeOverride` 这六个只在 HTTP 面上，进程内服务没有对应方法；子代理规则的 `rules` / `setRules` / `addRule` / `removeRule` 同样只在 HTTP 面上（`setRules` 按提交的键 upsert，不删未提交的）。反过来，`registerGroup`、`registerProvider` 与加锁（`registerGroup` 返回的句柄上的 `lock`）**不暴露在 HTTP 上**。
 
 注册组时给 `id` 与多语言 `display`，返回的句柄可以 `addConfig` 和 `lock`；`registerProvider` 用一个同步 `provide()` 提交整组数据，没提到的工具/引用一律算「无关」。
 

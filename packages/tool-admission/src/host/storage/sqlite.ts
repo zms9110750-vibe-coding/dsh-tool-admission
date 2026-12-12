@@ -228,9 +228,6 @@ export class SqlitePersistence implements Persistence {
       sessionStates: read('session_state', (value) =>
         pick(TOOL_ADMISSION_SCHEMAS.session_state.safeParse(value)),
       ),
-      subagentRules: read('subagent_rules', (value) =>
-        pick(TOOL_ADMISSION_SCHEMAS.subagent_rules.safeParse(value)),
-      ),
     }
 
     if (skipped.length > 0) {
@@ -357,6 +354,37 @@ async function defaultOpenDatabase(
 ): Promise<DatabaseSync> {
   const { DatabaseSync } = await import('node:sqlite')
   return new DatabaseSync(path, { timeout: options.timeoutMs })
+}
+
+/**
+ * 打开一个**自带 schema** 的 SQLite 文件所需的介质准备：建目录/文件（0600）、动态 import、
+ * WAL / synchronous / busy_timeout。业务表与版本检查留给调用方。
+ *
+ * 给 `subagents.db` 复用；与 `SqlitePersistence.open` 共用同一套打开参数，避免两个库
+ * 的打开行为（超时、降级、文件权限）各写一套。
+ */
+export async function openSqliteFile(
+  options: SqliteOpenOptions,
+  deps: SqliteDeps = {},
+): Promise<DatabaseSync> {
+  const path = options.path === MEMORY_PATH ? MEMORY_PATH : resolve(options.path)
+  if (path !== MEMORY_PATH) await ensureDatabaseFile(path)
+  const openDatabase = deps.openDatabase ?? defaultOpenDatabase
+  const db = await openDatabase(path, {
+    timeoutMs: options.openTimeoutMs ?? DEFAULT_OPEN_TIMEOUT_MS,
+  })
+  try {
+    configureConnection(db, options.busyTimeoutMs ?? DEFAULT_BUSY_TIMEOUT_MS, options.logger)
+    return db
+  } catch (error) {
+    // 半开的连接必须收回去：否则文件锁与 -shm 会留在原地。
+    try {
+      db.close()
+    } catch {
+      // 收尾失败不覆盖真正的失败原因。
+    }
+    throw error
+  }
 }
 
 /** 建父目录 + 独占创建文件（0600）；已存在就沿用原文件的权限与内容。 */

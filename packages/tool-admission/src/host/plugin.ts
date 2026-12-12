@@ -58,6 +58,8 @@ import { installToolAdmissionHttp } from './http.js'
 import type { ToolInfo } from './api.js'
 import { installMcpGroup, mcpServerOf } from './mcp-group.js'
 import { SubagentRules } from './subagent/rules.js'
+import { openSubagentStorage, SUBAGENT_DATABASE_SEGMENTS } from './subagent/store.js'
+import type { SubagentStorage } from './subagent/store.js'
 import { installListAgentsNotice, registerDelegateTool } from './subagent/tools.js'
 
 /** 服务名。外部 mod 用 `ctx.inject(['toolAdmission'], ...)`，面板经 http-api 走同一份面。 */
@@ -86,15 +88,14 @@ export const Config = z
     showSwitcher: z.boolean().default(true),
     databasePath: z.string().optional(),
     /**
-     * `delegate` 使用的 `ctx.subagents` provider 名。
-     * 只影响本插件自己的派发工具；原生 `subagent` 用的是它自己那行的 provider。
+     * 子代理库（`subagents.db`）的显式路径。缺省时按宿主 home 规则推导，
+     * 与 `databasePath` 互不影响：主库只放准入配置，子代理数据独立成文件。
      */
-    subagentProvider: z.string().min(1).default('spawn'),
+    subagentDatabasePath: z.string().optional(),
   })
   .default({
     fallbackMessage: DEFAULT_FALLBACK_MESSAGE,
     showSwitcher: true,
-    subagentProvider: 'spawn',
   })
 
 export type PluginConfig = z.infer<typeof Config>
@@ -103,7 +104,6 @@ export type PluginConfig = z.infer<typeof Config>
 export const DEFAULT_CONFIG: PluginConfig = {
   fallbackMessage: DEFAULT_FALLBACK_MESSAGE,
   showSwitcher: true,
-  subagentProvider: 'spawn',
 }
 
 /**
@@ -165,6 +165,10 @@ export interface AssembleDeps {
   readonly openRepository?: (options: {
     readonly databasePath: string
   }) => Promise<ToolAdmissionRepository>
+  /** 打开子代理库的注入点；缺省是 `openSubagentStorage`。 */
+  readonly openSubagentStore?: (options: {
+    readonly path: string
+  }) => Promise<SubagentStorage>
 }
 
 /** `apply` 的注入点：装配的 + 打开存储的（单测用后者确定性地造失败）。 */
@@ -289,6 +293,23 @@ export function defaultDatabasePath(host: AssemblyHost): string {
   return join(resolveDshHome(), ...DATABASE_SEGMENTS)
 }
 
+/**
+ * 子代理库路径：与 {@link defaultDatabasePath} 同一套推导，但落 `subagents.db`。
+ * `config.subagentDatabasePath` 可显式覆盖；主库的 `databasePath` 不影响它。
+ */
+export function defaultSubagentDatabasePath(host: AssemblyHost): string {
+  const home = getQuietly(host, 'dshHomePath')
+  if (typeof home === 'function') {
+    try {
+      const value = (home as (...segments: readonly string[]) => unknown)(...SUBAGENT_DATABASE_SEGMENTS)
+      if (typeof value === 'string' && value !== '') return value
+    } catch {
+      // 同主库：路径算不出来就用下面的环境变量兜底。
+    }
+  }
+  return join(resolveDshHome(), ...SUBAGENT_DATABASE_SEGMENTS)
+}
+
 /** `$DSH_HOME`（去空白后非空）优先，否则 `~/.dsh`；与宿主 `resolveDshHome()` 同规则。 */
 function resolveDshHome(): string {
   const configured = process.env.DSH_HOME
@@ -392,7 +413,7 @@ export async function assemble(
   let registry: Registry
 
   // 级联钩子指向子代理规则服务，而规则服务又依赖 registry：用 late binding 打破这个环。
-  // 钩子在注册表的写队列之外被 await，所以规则层内部可以安全地再走 setActive/setSessionExempt。
+  // 钩子在注册表的写队列之外被 await，所以规则层内部可以安全地再走 replaceSessionBinding。
   let subagentRulesRef: SubagentRules | undefined
   const registryContext: RegistryContext = {
     emit: (event, change) => ctx.emit(event, change),
@@ -432,13 +453,38 @@ export async function assemble(
     )
   }
 
+  // 子代理库是**另一个文件**：规则与会话绑定都在这里，和准入配置互不牵连。
+  // 打不开只降级（规则为空、绑定不生效），绝不因此让插件不装配。
+  const openSubagents =
+    deps.openSubagentStore ??
+    ((options: { readonly path: string }) =>
+      openSubagentStorage(
+        { path: options.path, logger: storageLogger(ctx) },
+        deps.openDatabase === undefined ? {} : { openDatabase: deps.openDatabase },
+      ))
+  const subagentStorage = await openSubagents({
+    path: config.subagentDatabasePath ?? defaultSubagentDatabasePath(ctx),
+  })
+  if (subagentStorage.degraded) {
+    warn(
+      ctx,
+      `subagent storage is degraded, rules are empty and bindings are inactive${
+        subagentStorage.degradedReason === undefined ? '' : `: ${subagentStorage.degradedReason}`
+      }`,
+    )
+  }
+
   try {
-    // 子代理规则层先建出来：HTTP 路由要把同一个实例注入给 `rules`/`addRule`/`removeRule`。
-    // 构造只读内存里的规则表，不挂任何监听，所以放在注册顺序之外也安全。
-    const subagentRules = new SubagentRules(ctx, registry, repository)
+    // 子代理规则层先建出来：HTTP 路由要把同一个实例注入给 `rules`/`setRules`。
+    // 构造只读新库里的规则表，不挂任何监听，所以放在注册顺序之外也安全。
+    const subagentRules = new SubagentRules(ctx, registry, subagentStorage.store)
     subagentRulesRef = subagentRules
     // ── 注册顺序 = 卸载的逆序：关库（最后跑）→ 服务 → 配置工具 → 拦截（最先摘）──
     ctx.effect(() => () => closeQuietly(repository), 'tool-admission: close repository')
+    ctx.effect(
+      () => () => subagentStorage.store.close(),
+      'tool-admission: close subagent store',
+    )
     ctx.provide(SERVICE, serviceOf(registry, degraded))
     // MCP 组：一条外部组 + 一条默认预设，成员随工具表走。排在服务之后、路由之前，
     // 卸载时它先于服务被撤（订阅没了才不会在收尾阶段往注册表里写）。
@@ -463,17 +509,16 @@ export async function assemble(
     }, 'tool-admission: http route')
     // 两个配置工具是全局注册：对所有会话可见，放不放行由工具内部与编辑预设的 guard 决定。
     ctx.effect(() => registerEditTools(ctx, registry), 'tool-admission: edit tools')
-    // 子代理规则层：三条宿主监听（agent/created / subagent/start / agent/disposed）+ 在线索引。
-    // 排在工具注册之前挂好，`delegate` 执行时监听与索引都已就绪。
+    // 子代理规则层：`subagent/start` 绑定 + `agent/disposed` 清在线索引 + 启动回放。
     ctx.effect(() => subagentRules.install(), 'tool-admission: subagent rules')
     // `list_agents` 的结果增强：只追加文本，不改它的 schema，也不碰其它工具。
     ctx.effect(
       () => installListAgentsNotice(ctx, subagentRules, () => registry.listConfigs()),
       'tool-admission: list_agents notice',
     )
-    // `delegate`：只派发已登记规则的名字。原生 `subagent` 保持原样。
+    // `delegate`：只定义规则，不派发；原生 `subagent` 保持原样。
     ctx.effect(
-      () => registerDelegateTool(ctx, subagentRules, config.subagentProvider ?? 'spawn'),
+      () => registerDelegateTool(ctx, subagentRules),
       'tool-admission: delegate tool',
     )
     // 最后装闸：它的 ctx.on / tools.guard 自带 fiber effect，卸载时先于服务被摘掉。
@@ -482,8 +527,13 @@ export async function assemble(
     })
   } catch (error) {
     // 最典型的一条：await 期间 fiber 被卸载（用户瞬间关了插件），此后 `ctx.effect` 会抛
-    // `INACTIVE_EFFECT`。这时必须把库关掉——否则文件锁留在原地，重装插件只会看到 BUSY。
+    // `INACTIVE_EFFECT`。这时必须把两个库都关掉——否则文件锁留在原地，重装插件只会看到 BUSY。
     warn(ctx, 'tool admission could not finish registering; tools are not restricted', error)
+    try {
+      await subagentStorage.store.close()
+    } catch {
+      // 关不掉不覆盖真正的失败原因。
+    }
     await closeQuietly(repository)
   }
 }

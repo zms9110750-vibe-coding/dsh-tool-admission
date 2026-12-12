@@ -102,6 +102,11 @@ export interface Snapshot {
   /** 进程内单调计数器，重启归零；面板只能拿它比较"变没变"，不能当跨重启版本号。 */
   readonly revision: number
   readonly session?: string
+  /**
+   * 该会话是否**整体豁免**准入（子代理会话的绑定）。
+   * 与 `active: []` 的"没启用配置"不同：豁免不套任何配置，连组默认也不套。
+   */
+  readonly exempt: boolean
   readonly degraded: DegradedView
   readonly groups: readonly GroupView[]
   readonly configs: readonly ConfigView[]
@@ -178,6 +183,11 @@ export interface SubagentRulePort {
     readonly config: string | null
     readonly note?: string | null
   }): Promise<SubagentRuleView>
+  /** 批量 upsert（只写提交的键，不删未提交的）；整批校验通过才落库。 */
+  setAll(entries: readonly {
+    readonly name: string
+    readonly config: string | null
+  }[]): Promise<readonly SubagentRuleView[]>
   remove(name: string): Promise<boolean>
 }
 
@@ -334,6 +344,15 @@ const removeRuleRequest = z.strictObject({
   name: ruleNameSchema,
 })
 
+/**
+ * 批量写规则：`rules` 是整张表的键子集，只 upsert 提交的键（不删未提交的）。
+ * 键是子代理名字，值是「组/配置」或 `null`（登记但不激活）。
+ */
+const setRulesRequest = z.strictObject({
+  op: z.literal('setRules'),
+  rules: z.record(ruleNameSchema, z.string().max(400).nullable()),
+})
+
 const writeRequests = [
   addConfigRequest,
   setListedRequest,
@@ -350,6 +369,7 @@ const writeRequests = [
   setPromptRequest,
   addRuleRequest,
   removeRuleRequest,
+  setRulesRequest,
 ] as const
 
 const requestSchema = z.discriminatedUnion('op', [
@@ -388,6 +408,7 @@ const OP_NAMES: readonly string[] = [
   'setPrompt',
   'addRule',
   'removeRule',
+  'setRules',
 ]
 
 /** 与注册表 `RegistryErrorKind` 对齐的状态码；新增 kind 必须在这里显式登记。 */
@@ -514,7 +535,11 @@ export function createToolAdmissionApi(
           return ok({ ui })
         case 'tools':
           // `ui` 包在 case 里：它不属于工具目录本身，不塞进 readTools 的返回。
-          return ok({ ...readTools(options, parsed.data.session), ui })
+          return ok({
+            ...readTools(options, parsed.data.session),
+            ui,
+            exempt: readExempt(options, parsed.data.session),
+          })
         case 'rules':
           return readRules(options)
         default:
@@ -642,6 +667,12 @@ async function handleWrite(
         const removed = await requireRules(options).remove(request.name)
         return ok({ removed, rules: requireRules(options).list() })
       }
+      case 'setRules': {
+        const rules = await requireRules(options).setAll(
+          Object.entries(request.rules).map(([name, config]) => ({ name, config })),
+        )
+        return ok({ rules })
+      }
     }
     return ok({ snapshot: buildSnapshot(options, degraded, ui, request.session) })
   } catch (error) {
@@ -673,7 +704,18 @@ function writeContext(request: WriteInput): { group?: string; name?: string; tar
   }
 }
 
-/** 子代理规则服务缺失时按服务端故障处理（不是用户输入错误）。 */
+/** 会话是否整体豁免；没有 session 或判定失败一律 false（面板按"未豁免"显示）。 */
+function readExempt(options: ToolAdmissionApiOptions, session: string | undefined): boolean {
+  if (session === undefined) return false
+  try {
+    return options.registry.isSessionExempt(session) === true
+  } catch {
+    return false
+  }
+}
+
+/**
+ * 子代理规则服务缺失时按服务端故障处理（不是用户输入错误）。 */
 function requireRules(options: ToolAdmissionApiOptions): SubagentRulePort {
   const rules = options.rules
   if (rules === undefined) throw new Error('子代理规则服务不可用')
@@ -705,6 +747,7 @@ function buildSnapshot(
   return {
     revision: options.getRevision(),
     ...(session === undefined ? {} : { session }),
+    exempt: readExempt(options, session),
     degraded,
     groups: options.registry.listGroups(),
     configs,

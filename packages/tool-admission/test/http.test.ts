@@ -74,6 +74,27 @@ test('snapshot：空库给用户组、空集合、默认 degraded 与不可用�
   assert.ok(snapshot.groups.some((group) => group.id === 'user'))
 })
 
+test('snapshot：整体豁免的会话 exempt=true 且 active 为空；无豁免/false', async () => {
+  const registry = await newRegistry()
+  await registry.userGroup().addConfig({ name: 'nothing' })
+  await registry.setActive({ group: 'user', config: 'nothing' })
+  await registry.replaceSessionBinding('child', { exempt: true })
+
+  const exempt = await snapshotOf(await apiOf(registry)(post({ op: 'snapshot', session: 'child' })))
+  assert.equal(exempt.exempt, true)
+  assert.deepEqual(exempt.active, [], '豁免会话不套任何配置，面板不该显示成"未启用"')
+
+  const lead = await snapshotOf(await apiOf(registry)(post({ op: 'snapshot', session: 'lead' })))
+  assert.equal(lead.exempt, false)
+  assert.equal(lead.active.length, 1, 'lead 仍受组默认约束')
+
+  const tools = (await (await apiOf(registry)(post({ op: 'tools', session: 'child' }))).json()) as {
+    ok: true
+    data: { exempt: boolean }
+  }
+  assert.equal(tools.data.exempt, true, 'tools op 也带 exempt')
+})
+
 test('snapshot：配置生效视图、激活快照与候选', async () => {
   const registry = await newRegistry()
   const handle = await registry.registerGroup({ id: 'board' })

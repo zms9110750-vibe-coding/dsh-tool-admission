@@ -25,6 +25,7 @@ export const zh = {
   'panel.toolsUnavailable': '工具目录不可用',
   'panel.dismiss': '知道了',
   'panel.emptySelection': '在左侧选一条配置',
+  'panel.exempt': '当前会话整体豁免：不套任何配置',
 
   'left.userTab': '用户配置',
   'left.externalTab': '外部配置',
@@ -85,6 +86,7 @@ export const zh = {
   'right.byMode': '按模式兜底',
 
   'switcher.none': '未启用',
+  'switcher.exempt': '整体豁免',
   'switcher.current': '工具：{name}',
 
   'error.network': '无法连接宿主',
@@ -111,6 +113,7 @@ export const en: Messages = {
   'panel.toolsUnavailable': 'Tool catalog unavailable',
   'panel.dismiss': 'Dismiss',
   'panel.emptySelection': 'Select a config on the left',
+  'panel.exempt': 'This session is fully exempt: no config applies',
 
   'left.userTab': 'Your configs',
   'left.externalTab': 'External configs',
@@ -171,6 +174,7 @@ export const en: Messages = {
   'right.byMode': 'Decided by the mode',
 
   'switcher.none': 'Off',
+  'switcher.exempt': 'Fully exempt',
   'switcher.current': 'Tools: {name}',
 
   'error.network': 'Cannot reach the host',

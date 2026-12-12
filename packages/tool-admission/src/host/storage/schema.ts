@@ -1,5 +1,5 @@
 /**
- * 工具准入存储的形状：十张逻辑表、行类型、键编码，以及物理布局（表名 + DDL）。
+ * 工具准入存储的形状：九张逻辑表、行类型、键编码，以及物理布局（表名 + DDL）。
  *
  * 表名与键编码来自会议稿（注册与权限 v0.1-1+0.1-4）「数据」一节定下的模型，不在这里改名；
  * 这一层只负责把逻辑表翻译成 SQLite 能接受的物理表和 SQL 文本。
@@ -113,32 +113,15 @@ const groupStateRecordSchema = z.object({
 })
 
 /**
- * 会话状态：某个会话里某个组激活哪个配置，或整体豁免准入。
+ * 会话状态：某个会话里某个组激活哪个配置。
  *
- * - 普通绑定：`config` 是存储键，`exempt` 缺省；
- * - 豁免行：`config` 为 `null`、`exempt` 为真。同一 `(session, group)` 只有一行，
- *   所以写入具体配置就等于覆盖豁免、写豁免就等于覆盖配置。
- *
- * `config` 放宽成 nullable 只为了表达豁免行；旧行永远有字符串，读入不受影响。
- * `exempt` 可选而不是必填，是为了让旧库与既有测试夹具继续合法（缺字段 = false）。
+ * `config` 允许 `null`：这一行是**子代理会话的豁免投影**（真实数据在 `subagents.db` 的
+ * `subagent_sessions`，这里只是准入判定要同步读的缓存）。普通用户覆盖永远有字符串。
  */
 const sessionStateRecordSchema = z.object({
   session: z.string(),
   group: z.string(),
   config: z.string().nullable(),
-  exempt: z.boolean().optional(),
-})
-
-/**
- * 子代理规则：`名字 → 准入配置`。
- * `config` 为 `null` 表示"命中但不激活"（明确不加限制）；`note` 只给人看。
- * `updated_at` 是 ISO 时间，覆盖登记时刷新。
- */
-const subagentRuleRecordSchema = z.object({
-  name: z.string(),
-  config: z.string().nullable(),
-  note: z.string().nullable(),
-  updated_at: z.string(),
 })
 
 /**
@@ -155,7 +138,6 @@ export const TOOL_ADMISSION_TABLES = [
   'dirty_configs',
   'group_state',
   'session_state',
-  'subagent_rules',
 ] as const
 
 /** 合法表名联合。 */
@@ -175,7 +157,6 @@ export const TOOL_ADMISSION_SCHEMAS = {
   dirty_configs: dirtyConfigRecordSchema,
   group_state: groupStateRecordSchema,
   session_state: sessionStateRecordSchema,
-  subagent_rules: subagentRuleRecordSchema,
 } satisfies Record<ToolAdmissionTable, z.ZodType>
 
 /**
@@ -289,7 +270,6 @@ export type DirtyRefRecord = z.infer<typeof dirtyRefRecordSchema>
 export type DirtyConfigRecord = z.infer<typeof dirtyConfigRecordSchema>
 export type GroupStateRecord = z.infer<typeof groupStateRecordSchema>
 export type SessionStateRecord = z.infer<typeof sessionStateRecordSchema>
-export type SubagentRuleRecord = z.infer<typeof subagentRuleRecordSchema>
 
 /** 供上层直接复用的三态类型来源，避免各处重复写字面量联合。 */
 export type { EdgeState, Mode }

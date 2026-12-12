@@ -484,7 +484,7 @@ export class Registry {
     if (currentlyExempt) {
       // 具体配置优先于豁免。同一 (session, user) 的行已被上面的写入覆盖或删除；
       // 改的是别的组时，豁免行还在，得显式删掉。
-      if (group !== USER_GROUP) await this.repository.setSessionExempt(session, USER_GROUP, false)
+      if (group !== USER_GROUP) await this.repository.setSessionState(session, USER_GROUP, null)
       this.exemptSessions.delete(session)
     }
     this.changed({
@@ -503,27 +503,61 @@ export class Registry {
     return this.exemptSessions.has(session)
   }
 
-  /**
-   * 写/清会话级豁免。与 `setActive(session, null)` 的区别是：后者只是"没选这个组的配置"
-   * （仍会回落组默认），豁免是"这个会话所有组都不套配置"。
-   */
-  async setSessionExempt(session: string, exempt: boolean): Promise<void> {
-    return this.enqueue(() => this.setSessionExemptNow(session, exempt))
+  /** 当前带豁免投影的会话快照；子代理规则层启动回放时用来清理新库没有的豁免。 */
+  listExemptSessions(): readonly string[] {
+    return [...this.exemptSessions]
   }
 
-  private async setSessionExemptNow(session: string, exempt: boolean): Promise<void> {
-    if (this.exemptSessions.has(session) === exempt) return
-    await this.repository.setSessionExempt(session, USER_GROUP, exempt)
-    if (exempt) {
-      // 同一 (session, user) 只有一行：豁免行覆盖了该组的配置绑定，内存也要跟着清。
-      const byGroup = this.sessionStates.get(session)
-      byGroup?.delete(USER_GROUP)
-      if (byGroup !== undefined && byGroup.size === 0) this.sessionStates.delete(session)
+  /**
+   * 用**外部权威**（`subagents.db`）的绑定重建某个会话的会话级投影。
+   *
+   * 只写 `session_state`（准入判定同步读的内存索引）；权威数据不在这里。
+   * 先清掉该会话的全部旧投影，再按新绑定写一行，保证"新库没有的投影"被收敛掉。
+   */
+  async replaceSessionBinding(
+    session: string,
+    binding: { readonly config: string } | { readonly exempt: true },
+  ): Promise<void> {
+    return this.enqueue(() => this.replaceSessionBindingNow(session, binding))
+  }
+
+  private async replaceSessionBindingNow(
+    session: string,
+    binding: { readonly config: string } | { readonly exempt: true },
+  ): Promise<void> {
+    await this.repository.deleteSessionStates(session)
+    if ('exempt' in binding) {
+      await this.repository.setSessionExempt(session, USER_GROUP)
+      this.sessionStates.delete(session)
       this.exemptSessions.add(session)
-    } else {
-      this.exemptSessions.delete(session)
+      this.changed({ kind: 'exempt-changed', group: USER_GROUP, session })
+      return
     }
-    this.changed({ kind: 'exempt-changed', group: USER_GROUP, session })
+    const parts = splitReadable(binding.config)
+    if (parts === undefined || !this.configs.has(binding.config)) {
+      throw new RegistryError('not-found', `配置不存在：${binding.config}`, {
+        field: 'config',
+        target: binding.config,
+      })
+    }
+    await this.repository.setSessionState(session, parts.group, storageKeyOf(binding.config))
+    this.sessionStates.delete(session)
+    this.nested(this.sessionStates, session).set(parts.group, binding.config)
+    this.exemptSessions.delete(session)
+    this.changed({ kind: 'activated', group: parts.group, session, config: binding.config })
+  }
+
+  /** 清掉某个会话的全部外部绑定投影（权威库里已经没有它了）。 */
+  async clearSessionBinding(session: string): Promise<void> {
+    return this.enqueue(() => this.clearSessionBindingNow(session))
+  }
+
+  private async clearSessionBindingNow(session: string): Promise<void> {
+    const had = this.sessionStates.has(session) || this.exemptSessions.has(session)
+    await this.repository.deleteSessionStates(session)
+    this.sessionStates.delete(session)
+    this.exemptSessions.delete(session)
+    if (had) this.changed({ kind: 'activated', group: USER_GROUP, session })
   }
 
   async setWorking(params: SetWorkingParams): Promise<void> {
@@ -1143,13 +1177,11 @@ export class Registry {
       if (readable !== undefined) this.groupStates.set(row.group, readable)
     }
     for (const row of this.repository.listSessionStates()) {
-      if (row.exempt === true) {
-        // 豁免行不指向配置；同一会话可能还有别的组的普通行，照常读进 sessionStates，
-        // 但豁免在判定时整体短路，读不读都不影响结果。
+      if (row.config === null) {
+        // 豁免投影（权威在 `subagents.db`）：不指向配置，判定时整体短路。
         this.exemptSessions.add(row.session)
         continue
       }
-      if (row.config === null) continue
       const readable = fromStorageKey(row.config)
       if (readable === undefined) continue
       this.nested(this.sessionStates, row.session).set(row.group, readable)

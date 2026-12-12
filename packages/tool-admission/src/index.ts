@@ -29,6 +29,7 @@ export {
   assertSubagentRuleName,
 } from './host/subagent/rules.js'
 export type {
+  SubagentRuleDraft,
   SubagentRuleHost,
   SubagentRuleRegistry,
   SubagentRuleView,
@@ -43,10 +44,24 @@ export {
 } from './host/subagent/tools.js'
 export type {
   DelegateRulePort,
-  DelegateSubagents,
   DelegateToolContext,
   PostExecuteDecision,
 } from './host/subagent/tools.js'
+export {
+  MemorySubagentStore,
+  SqliteSubagentStore,
+  SUBAGENT_DATABASE_SEGMENTS,
+  SUBAGENT_META_TABLE,
+  SUBAGENT_SCHEMA_VERSION,
+  openSubagentStorage,
+} from './host/subagent/store.js'
+export type {
+  SubagentRuleRecord,
+  SubagentSessionRecord,
+  SubagentStorage,
+  SubagentStorageOptions,
+  SubagentStore,
+} from './host/subagent/store.js'
 export {
   DATABASE_SEGMENTS,
   DEFAULT_CONFIG,
@@ -57,6 +72,7 @@ export {
   checkerOf,
   Config,
   defaultDatabasePath,
+  defaultSubagentDatabasePath,
   inject,
   listToolsOf,
 } from './host/plugin.js'

@@ -1,19 +1,17 @@
 /**
  * 子代理准入的两个模型可见面：
  *
- * - `delegate(name, prompt)`：只派发**已登记规则**的名字；内部走 `ctx.subagents.startActivation`，
- *   并在调用前预占 `childId`，让规则层能在 `agent/created` 里严格按 childId 完成绑定。
- *   原生 `subagent` 工具保留不动。
+ * - `delegate({ rules })`：**只定义规则**（不派发子代理）。一次 upsert 多条
+ *   `名字 → 「组/配置」| null`；全部校验通过才落库，返回写后的整张规则表。
+ *   子代理的派发仍然由原生 `subagent` 工具负责。
  * - `list_agents` 的结果增强：只对**调用方**（非子代理）追加「已命中 / 等待使用」两段文本，
  *   不改工具 schema，也不碰其它工具的结果。
  */
 
-import { randomUUID } from 'node:crypto'
 import type { ContentBlock } from '@deepseek-ai/dsh-llm'
-import type { JsonSchemaNode, ToolDefinition, ToolRunContext } from '@deepseek-ai/dsh-tools'
+import type { JsonSchemaNode, ToolDefinition } from '@deepseek-ai/dsh-tools'
 import type { ConfigView } from '../registry/types.js'
-import type { SubagentRuleRecord } from '../storage/schema.js'
-import type { SubagentRuleView, SubagentsLike } from './rules.js'
+import type { SubagentRuleDraft, SubagentRuleView } from './rules.js'
 
 const DELEGATE = 'delegate'
 const LIST_AGENTS = 'list_agents'
@@ -30,22 +28,29 @@ function plainRecord(args: unknown): JsonRecord {
   return args as JsonRecord
 }
 
-function nonEmptyString(record: JsonRecord, key: string): string {
-  const value = record[key]
-  if (typeof value !== 'string' || value.trim() === '') {
-    throw new Error(`${DELEGATE} 的参数「${key}」必须是非空字符串。`)
-  }
-  return value
-}
-
-function parseDelegateArgs(args: unknown): { readonly name: string; readonly prompt: string } {
+/**
+ * `{ rules: { 名字: "组/配置" | null } }` → 草稿列表。
+ * 名字/配置的合法性由规则层统一校验（整批校验通过才写）。
+ */
+function parseRulesTable(args: unknown): SubagentRuleDraft[] {
   const record = plainRecord(args)
   for (const key of Object.keys(record)) {
-    if (key !== 'name' && key !== 'prompt') {
-      throw new Error(`${DELEGATE} 不接受参数「${key}」；只接受 name 与 prompt。`)
+    if (key !== 'rules') {
+      throw new Error(`${DELEGATE} 不接受参数「${key}」；只接受 rules。`)
     }
   }
-  return { name: nonEmptyString(record, 'name'), prompt: nonEmptyString(record, 'prompt') }
+  const table = record['rules']
+  if (typeof table !== 'object' || table === null || Array.isArray(table)) {
+    throw new Error(`${DELEGATE} 的参数「rules」必须是对象：{ 名字: "组/配置" | null }。`)
+  }
+  const entries: SubagentRuleDraft[] = []
+  for (const [name, value] of Object.entries(table as Record<string, unknown>)) {
+    if (value !== null && typeof value !== 'string') {
+      throw new Error(`${DELEGATE} 的 rules「${name}」的值必须是「组/配置」字符串或 null。`)
+    }
+    entries.push({ name, config: value })
+  }
+  return entries
 }
 
 // ── `delegate` 工具 ──────────────────────────────────────────────────────
@@ -53,115 +58,90 @@ function parseDelegateArgs(args: unknown): { readonly name: string; readonly pro
 const DELEGATE_PARAMETERS: Record<string, unknown> = {
   type: 'object',
   additionalProperties: false,
-  required: ['name', 'prompt'],
+  required: ['rules'],
   properties: {
-    name: {
-      type: 'string',
+    rules: {
+      type: 'object',
+      additionalProperties: true,
       description:
-        '要派发的子代理名字。必须先登记规则：1-32 位小写字母/数字/连字符、字母开头、不能是 lead。',
+        '整张规则表：键是子代理名字（1-32 位小写字母/数字/连字符、字母开头、不能是 lead），'
+        + '值是「组/配置」或 null（登记但不激活）。只 upsert 这里给出的名字，不会删除其它规则。',
     },
-    prompt: {
-      type: 'string',
-      description: '子代理的完整初始任务。它不共享当前会话的上下文，所以要把需要的信息写全。',
-    },
+  },
+}
+
+const NULLABLE_STRING: JsonSchemaNode = {
+  oneOf: [{ type: 'string' }, { type: 'null' }],
+}
+
+const RULE_VIEW_SCHEMA: JsonSchemaNode = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['name', 'config', 'note', 'updated_at', 'online'],
+  properties: {
+    name: { type: 'string' },
+    config: NULLABLE_STRING,
+    note: NULLABLE_STRING,
+    updated_at: { type: 'string' },
+    online: { type: 'integer' },
   },
 }
 
 const DELEGATE_OUTPUT: JsonSchemaNode = {
   type: 'object',
   additionalProperties: false,
-  required: ['kind', 'name'],
+  required: ['rules'],
   properties: {
-    kind: { type: 'string', const: 'activation' },
-    name: { type: 'string' },
+    rules: { type: 'array', items: RULE_VIEW_SCHEMA },
   },
 }
 
 /** 规则层在工具执行时的最小面。 */
 export interface DelegateRulePort {
-  get(name: string): SubagentRuleRecord | undefined
-  reserve(childId: string, name: string): void
-  release(childId: string): void
+  list(): readonly SubagentRuleView[]
+  setAll(entries: readonly SubagentRuleDraft[]): Promise<readonly SubagentRuleView[]>
 }
 
-/** 注册与执行只需要 `tools.register` 与按服务名取宿主服务。 */
+/** 注册只需要 `tools.register`。 */
 export interface DelegateToolContext {
   readonly tools?: { register?(definition: ToolDefinition): () => void }
-  get(name: string): unknown
 }
 
-/** `startActivation` 只声明本层用到的字段；真实现由 `@deepseek-ai/dsh-subagent` 提供。 */
-export interface DelegateSubagents {
-  getProvider?(name: string): unknown
-  startActivation(request: {
-    readonly provider: string
-    readonly childId: string
-    readonly label: string
-    readonly name: string
-    readonly prompt: readonly ContentBlock[]
-    readonly parent: unknown
-    readonly signal: AbortSignal
-    readonly delivery: 'parent'
-  }): Promise<{ readonly name: string }>
+function renderRulesTable(rules: readonly SubagentRuleView[]): string {
+  if (rules.length === 0) return '子代理规则：空'
+  const lines = [`子代理规则（${rules.length}）：`]
+  for (const rule of rules) {
+    lines.push(`  ${rule.name.padEnd(12)} → ${rule.config ?? '未激活'}`)
+  }
+  return lines.join('\n')
 }
 
-export function createDelegateTool(
-  rules: DelegateRulePort,
-  ctx: DelegateToolContext,
-  provider: string,
-): ToolDefinition {
+export function createDelegateTool(rules: DelegateRulePort): ToolDefinition {
   return {
     name: DELEGATE,
     description:
-      '把任务派发给一个已登记准入规则的子代理。名字必须已在「子代理规则」里登记，否则拒绝派发、'
-      + '不创建子代理。启动后立即返回 started subagent <name>；结果由运行时自动投递。',
+      '定义子代理准入规则：把「子代理名字 → 准入配置」一次写进规则表。只写这里给出的名字（upsert），'
+      + '不会删除其它规则；名字或配置不合法会整体拒绝、不写半张。值写 null 表示该名字登记但不激活。'
+      + '本工具不派发子代理——派发仍用原生 subagent 工具。',
     parameters: DELEGATE_PARAMETERS,
     output: {
       schema: DELEGATE_OUTPUT,
-      render: (_args, value) => {
-        const name = (value as { name?: unknown }).name
-        return [{ type: 'text', text: `started subagent ${typeof name === 'string' ? name : ''}` }]
-      },
+      render: (_args, value) => [
+        {
+          type: 'text',
+          text: renderRulesTable((value as unknown as { rules: readonly SubagentRuleView[] }).rules),
+        },
+      ],
     },
-    isConcurrencySafe: () => true,
+    isConcurrencySafe: () => false,
     async execute(args, exec) {
-      const parsed = parseDelegateArgs(args)
-      // 「先登记再派」是硬约束：没有规则就报错，绝不偷偷起一个不受约束的子代理。
-      if (rules.get(parsed.name) === undefined) {
-        throw new Error(
-          `没有登记名为「${parsed.name}」的子代理规则；先在「子代理规则」里登记名字与准入配置，再派发。`,
-        )
+      // 设计「不做子代理自己改自己的规则」：子代理会话一律拒绝。
+      if (exec.agent?.session?.header?.origin === 'subagent') {
+        throw new Error('子 AI 不能修改子代理规则：只有主 agent 可以改。')
       }
-      const parent = exec.agent
-      if (parent === undefined) {
-        throw new Error(`${DELEGATE} 需要调用它的 agent（exec.agent 为空）。`)
-      }
-      const subagents = ctx.get('subagents') as DelegateSubagents | undefined
-      if (typeof subagents?.startActivation !== 'function') {
-        throw new Error('宿主没有 subagents 服务，无法派发子代理。')
-      }
-      if (typeof subagents.getProvider === 'function' && subagents.getProvider(provider) === undefined) {
-        throw new Error(`没有名为「${provider}」的 subagent provider；检查插件配置 subagentProvider。`)
-      }
-
-      // 预占 childId：`agent/created` 里按它把名字/规则精确对上，绑定严格先于首次工具调用。
-      const childId = randomUUID()
-      rules.reserve(childId, parsed.name)
-      try {
-        const started = await subagents.startActivation({
-          provider,
-          childId,
-          label: parsed.name,
-          name: parsed.name,
-          prompt: [{ type: 'text', text: parsed.prompt }],
-          parent,
-          signal: exec.signal,
-          delivery: 'parent',
-        })
-        return { kind: 'activation' as const, name: started.name }
-      } finally {
-        rules.release(childId)
-      }
+      const entries = parseRulesTable(args)
+      const written = await rules.setAll(entries)
+      return { rules: written }
     },
   } satisfies ToolDefinition
 }
@@ -170,14 +150,13 @@ export function createDelegateTool(
 export function registerDelegateTool(
   ctx: DelegateToolContext,
   rules: DelegateRulePort,
-  provider: string,
 ): () => void {
   const tools = ctx.tools
   const register = tools?.register
   if (typeof register !== 'function') {
     throw new Error('registerDelegateTool 需要一个带 tools 服务的 Host 上下文（缺 ctx.tools）')
   }
-  return register.call(tools, createDelegateTool(rules, ctx, provider))
+  return register.call(tools, createDelegateTool(rules))
 }
 
 // ── `list_agents` 结果增强 ───────────────────────────────────────────────

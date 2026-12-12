@@ -26,7 +26,6 @@ import type {
   GroupStateRecord,
   RefRecord,
   SessionStateRecord,
-  SubagentRuleRecord,
   ToolAdmissionTable,
 } from './schema.js'
 
@@ -41,7 +40,6 @@ export interface LoadedRows {
   readonly dirtyConfigs: readonly DirtyConfigRecord[]
   readonly groupStates: readonly GroupStateRecord[]
   readonly sessionStates: readonly SessionStateRecord[]
-  readonly subagentRules: readonly SubagentRuleRecord[]
 }
 
 /**
@@ -87,8 +85,6 @@ export interface ToolAdmissionRepository {
   getSessionState(session: string): Readonly<Record<string, string>>
   /** 全部会话状态的快照；理由同 {@link listGroupStates}。 */
   listSessionStates(): readonly SessionStateRecord[]
-  /** 全部子代理规则，按名字排序。 */
-  listSubagentRules(): readonly SubagentRuleRecord[]
 
   putGroup(record: GroupRecord): Promise<void>
   putConfig(record: ConfigRecord): Promise<void>
@@ -114,18 +110,15 @@ export interface ToolAdmissionRepository {
   clearDirty(config: string): Promise<void>
 
   setGroupState(group: string, activeConfig: string | null): Promise<void>
-  /** 写会话选择；`config` 为 null 表示该组在该会话里取消选择（同时清掉该行的豁免）。 */
+  /** 写会话选择；`config` 为 null 表示该组在该会话里取消选择。 */
   setSessionState(session: string, group: string, config: string | null): Promise<void>
   /**
-   * 写会话级豁免。`true` 写一行 `{config:null, exempt:true}`（覆盖同组原有的配置绑定），
-   * `false` 删掉该行。豁免是"这个会话不参与准入判定"，与"没选配置"不是一回事。
+   * 写一行**子代理豁免投影**（`config:null`）。准入判定据此同步放行；
+   * 权威数据在 `subagents.db` 的 `subagent_sessions`，这里只是缓存。
    */
-  setSessionExempt(session: string, group: string, exempt: boolean): Promise<void>
-
-  /** 写一条子代理规则；同名覆盖。 */
-  upsertSubagentRule(record: SubagentRuleRecord): Promise<void>
-  /** 删一条子代理规则；没有该行时是 no-op。 */
-  removeSubagentRule(name: string): Promise<void>
+  setSessionExempt(session: string, group: string): Promise<void>
+  /** 删掉某个会话的全部会话状态（子代理绑定重建投影时用）。 */
+  deleteSessionStates(session: string): Promise<void>
 
   close(): Promise<void>
 }
@@ -149,7 +142,6 @@ export class MemoryPersistence implements Persistence {
       dirtyConfigs: this.values('dirty_configs') as DirtyConfigRecord[],
       groupStates: this.values('group_state') as GroupStateRecord[],
       sessionStates: this.values('session_state') as SessionStateRecord[],
-      subagentRules: this.values('subagent_rules') as SubagentRuleRecord[],
     }
   }
 
@@ -224,7 +216,6 @@ class RepositoryImpl implements ToolAdmissionRepository {
   private readonly groupStates = new Map<string, GroupStateRecord>()
   /** 会话 → 组 → 会话状态。 */
   private readonly sessionStates = new Map<string, Map<string, SessionStateRecord>>()
-  private readonly subagentRules = new Map<string, SubagentRuleRecord>()
 
   constructor(
     private readonly persistence: Persistence,
@@ -291,10 +282,6 @@ class RepositoryImpl implements ToolAdmissionRepository {
     return rows.sort(
       (a, b) => byText(a.session, b.session) || byText(a.group, b.group),
     )
-  }
-
-  listSubagentRules(): readonly SubagentRuleRecord[] {
-    return [...this.subagentRules.values()].sort((a, b) => byText(a.name, b.name))
   }
 
   async putGroup(record: GroupRecord): Promise<void> {
@@ -472,29 +459,21 @@ class RepositoryImpl implements ToolAdmissionRepository {
     this.nested(this.sessionStates, session).set(group, record)
   }
 
-  async setSessionExempt(session: string, group: string, exempt: boolean): Promise<void> {
+  /** 写一行子代理豁免投影（`config:null`）：准入判定据此同步放行。 */
+  async setSessionExempt(session: string, group: string): Promise<void> {
     const key = sessionStateKey(session, group)
-    if (!exempt) {
-      await this.persistence.deleteMany('session_state', [key])
-      const byGroup = this.sessionStates.get(session)
-      byGroup?.delete(group)
-      if (byGroup !== undefined && byGroup.size === 0) this.sessionStates.delete(session)
-      return
-    }
-    // 豁免行不指向配置：同一 (session, group) 一行，写入即覆盖该组原有的配置绑定。
-    const record: SessionStateRecord = { session, group, config: null, exempt: true }
+    const record: SessionStateRecord = { session, group, config: null }
     await this.persistence.put('session_state', key, record)
     this.nested(this.sessionStates, session).set(group, record)
   }
 
-  async upsertSubagentRule(record: SubagentRuleRecord): Promise<void> {
-    await this.persistence.put('subagent_rules', record.name, record)
-    this.subagentRules.set(record.name, record)
-  }
-
-  async removeSubagentRule(name: string): Promise<void> {
-    await this.persistence.deleteMany('subagent_rules', [name])
-    this.subagentRules.delete(name)
+  /** 删掉某个会话的全部会话状态（子代理投影重建前先清干净）。 */
+  async deleteSessionStates(session: string): Promise<void> {
+    const byGroup = this.sessionStates.get(session)
+    if (byGroup === undefined) return
+    const keys = [...byGroup.keys()].map((group) => sessionStateKey(session, group))
+    await this.persistence.deleteMany('session_state', keys)
+    this.sessionStates.delete(session)
   }
 
   async close(): Promise<void> {
@@ -513,7 +492,6 @@ class RepositoryImpl implements ToolAdmissionRepository {
     for (const row of rows.sessionStates) {
       this.nested(this.sessionStates, row.session).set(row.group, row)
     }
-    for (const row of rows.subagentRules) this.subagentRules.set(row.name, row)
   }
 
   private nested<T>(index: Map<string, Map<string, T>>, key: string): Map<string, T> {

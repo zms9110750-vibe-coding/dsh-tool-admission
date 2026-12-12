@@ -32,6 +32,7 @@ import type { PreExecuteHandler, PreToolDecision, ToolGuardHandler } from '../sr
 import { createToolAdmissionApi } from '../src/host/api.js'
 import { Registry } from '../src/host/registry.js'
 import { markEditingAgent, unmarkEditingAgent } from '../src/host/edit/marks.js'
+import { MemorySubagentStore } from '../src/host/subagent/store.js'
 
 // ── 假 ctx ───────────────────────────────────────────────────────────────
 
@@ -269,6 +270,7 @@ function writeBrokenRepository(events: string[]): ToolAdmissionRepository {
 test('apply 返回时装配已经完成：不等 storageDomain，也不再挂任何后端', async () => {
   const fake = fakeHost()
   await apply(asHost(fake.host), DEFAULT_CONFIG, {
+    openSubagentStore: async () => ({ store: new MemorySubagentStore(undefined, false), degraded: false, degradedReason: undefined }),
     openRepository: async () => createRepository(new MemoryPersistence(), { degraded: false }),
   })
 
@@ -301,6 +303,7 @@ test('装配顺序与卸载逆序：先摘闸、再撤服务、最后关库', as
   }
 
   await assemble(asHost(fake.host), { ...DEFAULT_CONFIG, fallbackMessage: '兜底' }, {
+    openSubagentStore: async () => ({ store: new MemorySubagentStore(undefined, false), degraded: false, degradedReason: undefined }),
     openRepository: async () => repository,
   })
 
@@ -331,7 +334,7 @@ test('装配顺序与卸载逆序：先摘闸、再撤服务、最后关库', as
   await fake.unload()
 
   // 逆序：摘闸（guard + pre-execute）→ delegate 工具 → list_agents 增强 → 子代理规则监听
-  // → 配置工具 → HTTP 路由 → MCP 组订阅 → 服务 → 关库。
+  // → 配置工具 → HTTP 路由 → MCP 组订阅 → 服务 → 关子代理库 → 关主库。
   assert.deepEqual(fake.disposed, [
     'guard',
     'on:tools/pre-execute',
@@ -342,7 +345,6 @@ test('装配顺序与卸载逆序：先摘闸、再撤服务、最后关库', as
     'tool-admission: subagent rules',
     'on:agent/disposed',
     'on:subagent/start',
-    'on:agent/created',
     'tool-admission: edit tools',
     'tool:config_edit',
     'tool:config_view',
@@ -351,6 +353,7 @@ test('装配顺序与卸载逆序：先摘闸、再撤服务、最后关库', as
     'on:tools/change',
     'tool-admission: mcp group',
     'service:toolAdmission',
+    'tool-admission: close subagent store',
     'tool-admission: close repository',
   ])
   assert.deepEqual(events, ['close'], '库是在所有东西之后才关的')
@@ -361,6 +364,7 @@ test('装配同时装好 MCP 组：没有会话也读全局视图，默认预设
     tools: [{ name: 'bash' }, { name: 'mcp__github-bot__create_issue' }],
   })
   await assemble(asHost(fake.host), DEFAULT_CONFIG, {
+    openSubagentStore: async () => ({ store: new MemorySubagentStore(undefined, false), degraded: false, degradedReason: undefined }),
     openRepository: async () => createRepository(new MemoryPersistence(), { degraded: false }),
   })
 
@@ -393,6 +397,7 @@ test('装配同时装好 MCP 组：没有会话也读全局视图，默认预设
 test('pre-execute 与 guard 共用同一份判定，sessionId 缺失时按组默认判', async () => {
   const fake = fakeHost()
   await assemble(asHost(fake.host), DEFAULT_CONFIG, {
+    openSubagentStore: async () => ({ store: new MemorySubagentStore(undefined, false), degraded: false, degradedReason: undefined }),
     openRepository: async () => createRepository(new MemoryPersistence(), { degraded: false }),
   })
 
@@ -448,6 +453,7 @@ test('打不开库：照挂拦截，服务透出降级，且只 warn 一次', as
   const fake = fakeHost()
   await apply(asHost(fake.host), DEFAULT_CONFIG, {
     // openToolAdmissionStorage 内部就是这样降级的：同接口的内存实现 + 一句原因。
+    openSubagentStore: async () => ({ store: new MemorySubagentStore(undefined, false), degraded: false, degradedReason: undefined }),
     openRepository: async () =>
       createRepository(new MemoryPersistence(), {
         degraded: true,
@@ -471,6 +477,7 @@ test('ready 失败：丢掉坏 repository、换内存重开，仍挂拦截并标
   const broken = writeBrokenRepository(events)
 
   await assemble(asHost(fake.host), DEFAULT_CONFIG, {
+    openSubagentStore: async () => ({ store: new MemorySubagentStore(undefined, false), degraded: false, degradedReason: undefined }),
     openRepository: async () => broken,
   })
 
@@ -486,6 +493,7 @@ test('ready 失败：丢掉坏 repository、换内存重开，仍挂拦截并标
 test('降级后判定照常工作：内存里的配置也能拦', async () => {
   const fake = fakeHost()
   await apply(asHost(fake.host), DEFAULT_CONFIG, {
+    openSubagentStore: async () => ({ store: new MemorySubagentStore(undefined, false), degraded: false, degradedReason: undefined }),
     openRepository: async () =>
       createRepository(new MemoryPersistence(), { degraded: true, degradedReason: '没有可用磁盘' }),
   })
@@ -521,6 +529,7 @@ test('编辑会话里豁免 config_view / config_edit，普通会话与无会话
 test('豁免读的是 edit 的会话标记：没标记的会话仍然被拦', async () => {
   const fake = fakeHost()
   await assemble(asHost(fake.host), DEFAULT_CONFIG, {
+    openSubagentStore: async () => ({ store: new MemorySubagentStore(undefined, false), degraded: false, degradedReason: undefined }),
     openRepository: async () => createRepository(new MemoryPersistence(), { degraded: false }),
   })
 
@@ -551,6 +560,7 @@ test('豁免读的是 edit 的会话标记：没标记的会话仍然被拦', as
 test('装配装一次 HTTP 路由，并把 degraded 与 listTools 交给 http 半端', async () => {
   const fake = fakeHost({ tools: [{ name: 'bash', description: '跑命令' }] })
   await assemble(asHost(fake.host), DEFAULT_CONFIG, {
+    openSubagentStore: async () => ({ store: new MemorySubagentStore(undefined, false), degraded: false, degradedReason: undefined }),
     openRepository: async () =>
       createRepository(new MemoryPersistence(), { degraded: true, degradedReason: '磁盘满' }),
   })
@@ -664,12 +674,10 @@ test('Config 兜底话术与切换器默认取引擎口径，显式给则覆盖'
   assert.deepEqual(Config.parse({ fallbackMessage: '自定义' }), {
     fallbackMessage: '自定义',
     showSwitcher: true,
-    subagentProvider: 'spawn',
   })
   assert.deepEqual(Config.parse({ showSwitcher: false }), {
     fallbackMessage: DEFAULT_FALLBACK_MESSAGE,
     showSwitcher: false,
-    subagentProvider: 'spawn',
   })
 })
 
@@ -697,7 +705,7 @@ test('Config 的 Standard Schema 入口：空对象、显式覆盖都过校验�
   const custom = standardValidate({ fallbackMessage: '自定义' })
   assert.ok(!('issues' in custom), `显式值不该产生 issues：${JSON.stringify(custom)}`)
   assert.deepEqual(custom, {
-    value: { fallbackMessage: '自定义', showSwitcher: true, subagentProvider: 'spawn' },
+    value: { fallbackMessage: '自定义', showSwitcher: true },
   })
 })
 
@@ -705,7 +713,7 @@ test('Config 的 Standard Schema 入口：显式 showSwitcher=false 生效，另
   const off = standardValidate({ showSwitcher: false })
   assert.ok(!('issues' in off), `显式 showSwitcher 不该产生 issues：${JSON.stringify(off)}`)
   assert.deepEqual(off, {
-    value: { fallbackMessage: DEFAULT_FALLBACK_MESSAGE, showSwitcher: false, subagentProvider: 'spawn' },
+    value: { fallbackMessage: DEFAULT_FALLBACK_MESSAGE, showSwitcher: false },
   })
 })
 
@@ -787,6 +795,7 @@ test('op:"ui"：多余字段按 strictObject 拒绝（session 对它是无意义
 test('apply 把行配置里的 showSwitcher 透到 HTTP 选项', async () => {
   const fake = fakeHost({ tools: [{ name: 'bash' }] })
   await apply(asHost(fake.host), { ...DEFAULT_CONFIG, showSwitcher: false }, {
+    openSubagentStore: async () => ({ store: new MemorySubagentStore(undefined, false), degraded: false, degradedReason: undefined }),
     openRepository: async () => createRepository(new MemoryPersistence(), { degraded: false }),
   })
   await fake.activate()
