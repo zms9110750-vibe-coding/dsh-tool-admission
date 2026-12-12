@@ -1,0 +1,170 @@
+name: rc
+on:
+  milestone:
+    types: [closed]
+permissions:
+  contents: write
+concurrency:
+  group: release-${{ github.repository }}
+  cancel-in-progress: false
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: packages/tool-admission
+    env:
+      GH_TOKEN: ${{ github.token }}
+      MILESTONE: ${{ github.event.milestone.title }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: master
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.21.0
+          cache: npm
+          cache-dependency-path: packages/tool-admission/package-lock.json
+      - run: npm ci
+      - run: npm run build
+      - name: 解析版本基数
+        run: |
+          set -euo pipefail
+          if [ -z "${MILESTONE}" ] || [ "${MILESTONE}" = "null" ]; then
+            echo "milestone title is empty; skipping"
+            echo "SKIP=true" >> "${GITHUB_ENV}"
+            exit 0
+          fi
+          if ! printf '%s' "${MILESTONE}" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "milestone title '${MILESTONE}' is not a version (expected X.Y.Z); failing" >&2
+            exit 1
+          fi
+          echo "BASE=${MILESTONE}" >> "${GITHUB_ENV}"
+          echo "TARGET=$(git rev-parse HEAD)" >> "${GITHUB_ENV}"
+      - name: 计算 rc 序号并去重
+        if: env.SKIP != 'true'
+        run: |
+          set -euo pipefail
+          git fetch --tags --force origin
+          max=-1
+          for tag in $(git tag --list "v${BASE}-rc.*" | sort -V); do
+            commit="$(git rev-list -n 1 "${tag}")"
+            if [ "${commit}" = "${TARGET}" ]; then
+              echo "same commit already released as ${tag}"
+              echo "SKIP=true" >> "${GITHUB_ENV}"
+              exit 0
+            fi
+            n="${tag##*.}"
+            if [ "${n}" -gt "${max}" ]; then max="${n}"; fi
+          done
+          echo "RC_NUMBER=$((max + 1))" >> "${GITHUB_ENV}"
+          echo "TAG=v${BASE}-rc.$((max + 1))" >> "${GITHUB_ENV}"
+      - name: 打 rc tag 并发布
+        if: env.SKIP != 'true'
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -a "${TAG}" "${TARGET}" -m "release candidate ${TAG}"
+          git push origin "refs/tags/${TAG}"
+          # Pack the draft artifact first: it carries the package's declared
+          # version, which the rc suffix is about to overwrite in the workspace.
+          mkdir -p dist/draft
+          npm pack
+          mv ./*.tgz dist/draft/
+          npm version "${BASE}-rc.${RC_NUMBER}" --no-git-tag-version
+          mkdir -p dist/rc
+          npm pack
+          mv ./*.tgz dist/rc/
+          gh release create "${TAG}" dist/rc/*.tgz --prerelease --verify-tag \
+            --title "${TAG}" --notes "release candidate for ${BASE} from ${TARGET:0:7}"
+      - name: 维护正式版本的草稿 Release
+        if: env.SKIP != 'true'
+        run: |
+          set -euo pipefail
+          # The rc step stamped package.json with the rc suffix; restore the
+          # package's own version so the draft artifact carries the version the
+          # release will declare. The job runs from packages/tool-admission, so
+          # these paths are the package manifests, not repository-root ones.
+          git checkout -- package.json package-lock.json
+          pkg="$(node -p "require('./package.json').version")"
+          if [ "${pkg}" != "${BASE}" ]; then
+            echo "warning: package.json version ${pkg} != milestone ${BASE}; the draft will carry ${pkg}" >&2
+          fi
+          # The draft artifact comes from the pre-stamp pack in dist/draft. Fail
+          # loudly when it is missing instead of letting an unmatched glob reach
+          # gh as a literal path.
+          shopt -s nullglob
+          draft_files=(dist/draft/*.tgz)
+          if [ "${#draft_files[@]}" -eq 0 ]; then
+            echo "no draft tarball found in dist/draft" >&2
+            exit 1
+          fi
+          marker='<!-- dsh-tool-admission:auto -->'
+          body="$(mktemp)"
+          {
+            printf '%s\n\n' "${marker}"
+            printf '## %s\n\n' "${BASE}"
+            printf '候选版本 %s，来自 %s\n\n' "${TAG}" "${TARGET:0:7}"
+            printf '### 变更\n\n'
+            if [ "${RC_NUMBER}" -gt 0 ]; then
+              prev="v${BASE}-rc.$((RC_NUMBER - 1))"
+              git log --oneline --no-decorate "${prev}..${TARGET}"
+            else
+              git log --oneline --no-decorate -n 10 "${TARGET}"
+            fi
+          } > "${body}"
+
+          # A draft release does not create its git tag; the tag appears only
+          # when the draft is published. While the tag is missing, GitHub parks
+          # the draft under an `untagged-<hash>` tag_name, so every lookup
+          # accepts that placeholder (matched by its title) as well as the final
+          # name, and every write pins tag_name back to v<base>.
+          find_draft_id() {
+            gh api --paginate "repos/${GITHUB_REPOSITORY}/releases?per_page=100" \
+              --jq ".[] | select(.draft and ((.tag_name == \"v${BASE}\") or ((.tag_name | startswith(\"untagged-\")) and .name == \"${BASE}\"))) | .id" \
+              | head -n 1
+          }
+
+          draft_count="$(gh release list --json tagName,isDraft,name --limit 100 \
+            --jq "[.[] | select(.isDraft and ((.tagName == \"v${BASE}\") or ((.tagName | startswith(\"untagged-\")) and .name == \"${BASE}\")))] | length")"
+
+          if [ "${draft_count}" -eq 0 ]; then
+            gh release create "v${BASE}" "${draft_files[@]}" --draft --target "${TARGET}" \
+              --title "${BASE}" --notes-file "${body}"
+            draft_id="$(find_draft_id)"
+            if [ -z "${draft_id}" ]; then
+              echo "created a draft for v${BASE} but could not find its release id" >&2
+              exit 1
+            fi
+            # Pin the tag name immediately: an untagged draft would publish
+            # under its placeholder tag and be invisible to the next run.
+            gh api -X PATCH "repos/${GITHUB_REPOSITORY}/releases/${draft_id}" \
+              -f tag_name="v${BASE}" -f target_commitish="${TARGET}" > /dev/null
+            echo "created draft release v${BASE} (id ${draft_id})"
+            exit 0
+          fi
+
+          draft_id="$(find_draft_id)"
+          if [ -z "${draft_id}" ]; then
+            echo "release list reported a draft for v${BASE}, but no release id was found" >&2
+            exit 1
+          fi
+
+          gh api -X PATCH "repos/${GITHUB_REPOSITORY}/releases/${draft_id}" \
+            -f tag_name="v${BASE}" -f target_commitish="${TARGET}" > /dev/null
+          for asset_id in $(gh api --paginate "repos/${GITHUB_REPOSITORY}/releases/${draft_id}/assets?per_page=100" \
+            --jq '.[].id'); do
+            gh api -X DELETE "repos/${GITHUB_REPOSITORY}/releases/assets/${asset_id}" > /dev/null
+          done
+          if gh api "repos/${GITHUB_REPOSITORY}/releases/${draft_id}" --jq '.body' | grep -qF "${marker}"; then
+            gh api -X PATCH "repos/${GITHUB_REPOSITORY}/releases/${draft_id}" \
+              -F body=@"${body}" > /dev/null
+          else
+            echo "draft body is not auto-generated; leaving it unchanged"
+          fi
+          for file in "${draft_files[@]}"; do
+            gh release upload "v${BASE}" "${file}" --clobber
+          done
+          echo "updated draft release v${BASE}"

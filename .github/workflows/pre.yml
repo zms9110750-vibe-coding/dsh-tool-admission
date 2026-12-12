@@ -1,0 +1,84 @@
+name: pre
+on:
+  issues:
+    types: [closed]
+permissions:
+  contents: write
+concurrency:
+  group: release-${{ github.repository }}
+  cancel-in-progress: false
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: packages/tool-admission
+    env:
+      GH_TOKEN: ${{ github.token }}
+      MILESTONE: ${{ github.event.issue.milestone.title }}
+      MILESTONE_NUMBER: ${{ github.event.issue.milestone.number }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: master
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.21.0
+          cache: npm
+          cache-dependency-path: packages/tool-admission/package-lock.json
+      - run: npm ci
+      - run: npm run build
+      - name: 解析里程碑并检查是否全部完成
+        run: |
+          set -euo pipefail
+          if [ -z "${MILESTONE}" ] || [ "${MILESTONE}" = "null" ]; then
+            echo "issue has no milestone; skipping"
+            echo "SKIP=true" >> "${GITHUB_ENV}"
+            exit 0
+          fi
+          if ! printf '%s' "${MILESTONE}" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "milestone title '${MILESTONE}' is not a version (expected X.Y.Z); failing" >&2
+            exit 1
+          fi
+          state="$(gh api "repos/${GITHUB_REPOSITORY}/milestones/${MILESTONE_NUMBER}" --jq '.open_issues, .closed_issues')"
+          open="$(printf '%s\n' "${state}" | sed -n 1p)"
+          closed="$(printf '%s\n' "${state}" | sed -n 2p)"
+          echo "milestone ${MILESTONE}: open=${open} closed=${closed}"
+          if [ "${open}" != "0" ] || [ "${closed}" -le 0 ]; then
+            echo "milestone is not complete; skipping"
+            echo "SKIP=true" >> "${GITHUB_ENV}"
+            exit 0
+          fi
+          echo "BASE=${MILESTONE}" >> "${GITHUB_ENV}"
+          echo "TARGET=$(git rev-parse HEAD)" >> "${GITHUB_ENV}"
+      - name: 计算 pre 序号并去重
+        if: env.SKIP != 'true'
+        run: |
+          set -euo pipefail
+          git fetch --tags --force origin
+          max=-1
+          for tag in $(git tag --list "v${BASE}-pre.*" | sort -V); do
+            commit="$(git rev-list -n 1 "${tag}")"
+            if [ "${commit}" = "${TARGET}" ]; then
+              echo "same commit already released as ${tag}"
+              echo "SKIP=true" >> "${GITHUB_ENV}"
+              exit 0
+            fi
+            n="${tag##*.}"
+            if [ "${n}" -gt "${max}" ]; then max="${n}"; fi
+          done
+          echo "N=$((max + 1))" >> "${GITHUB_ENV}"
+          echo "TAG=v${BASE}-pre.$((max + 1))" >> "${GITHUB_ENV}"
+      - name: 打 tag 并发布
+        if: env.SKIP != 'true'
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -a "${TAG}" "${TARGET}" -m "pre release ${TAG}"
+          git push origin "refs/tags/${TAG}"
+          npm version "${BASE}-pre.${N}" --no-git-tag-version
+          npm pack
+          gh release create "${TAG}" ./*.tgz --prerelease --verify-tag \
+            --title "${TAG}" --notes "milestone ${BASE} is complete (${TARGET:0:7})"
