@@ -1,0 +1,81 @@
+name: dev
+on:
+  pull_request:
+    types: [closed]
+permissions:
+  contents: write
+concurrency:
+  group: release-${{ github.repository }}
+  cancel-in-progress: false
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    if: github.event.pull_request.merged == true
+    defaults:
+      run:
+        working-directory: packages/tool-admission
+    env:
+      GH_TOKEN: ${{ github.token }}
+      MILESTONE: ${{ github.event.pull_request.milestone.title }}
+      MERGE_SHA: ${{ github.event.pull_request.merge_commit_sha }}
+      PR_TITLE: ${{ github.event.pull_request.title }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: master
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.21.0
+          cache: npm
+          cache-dependency-path: packages/tool-admission/package-lock.json
+      - run: npm ci
+      - run: npm run build
+      - name: 解析版本基数与目标提交
+        run: |
+          set -euo pipefail
+          if [ -z "${MILESTONE}" ] || [ "${MILESTONE}" = "null" ]; then
+            echo "pull request has no milestone; skipping"
+            echo "SKIP=true" >> "${GITHUB_ENV}"
+            exit 0
+          fi
+          if ! printf '%s' "${MILESTONE}" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "milestone title '${MILESTONE}' is not a version (expected X.Y.Z); failing" >&2
+            exit 1
+          fi
+          if [ -z "${MERGE_SHA}" ] || [ "${MERGE_SHA}" = "null" ]; then
+            echo "pull_request.merge_commit_sha is empty; refusing to guess the merge commit" >&2
+            exit 1
+          fi
+          echo "BASE=${MILESTONE}" >> "${GITHUB_ENV}"
+          echo "TARGET=${MERGE_SHA}" >> "${GITHUB_ENV}"
+      - name: 计算 dev 序号并去重
+        if: env.SKIP != 'true'
+        run: |
+          set -euo pipefail
+          git fetch --tags --force origin
+          max=-1
+          for tag in $(git tag --list "v${BASE}-dev.*" | sort -V); do
+            commit="$(git rev-list -n 1 "${tag}")"
+            if [ "${commit}" = "${TARGET}" ]; then
+              echo "same commit already released as ${tag}"
+              echo "SKIP=true" >> "${GITHUB_ENV}"
+              exit 0
+            fi
+            n="${tag##*.}"
+            if [ "${n}" -gt "${max}" ]; then max="${n}"; fi
+          done
+          echo "N=$((max + 1))" >> "${GITHUB_ENV}"
+          echo "TAG=v${BASE}-dev.$((max + 1))" >> "${GITHUB_ENV}"
+      - name: 打 tag 并发布
+        if: env.SKIP != 'true'
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -a "${TAG}" "${TARGET}" -m "${PR_TITLE}"
+          git push origin "refs/tags/${TAG}"
+          npm version "${BASE}-dev.${N}" --no-git-tag-version
+          npm pack
+          gh release create "${TAG}" ./*.tgz --prerelease --verify-tag \
+            --title "${TAG}" --notes "${PR_TITLE} (${TARGET:0:7})"
