@@ -9,7 +9,8 @@
  * 三处界面：
  * - `main` 的 `tool-admission`：三栏面板；
  * - `sidebar.panellist` 的 `tool-admission`：侧栏入口（id 必须等于主面板 key）；
- * - `conversation.input.left`：输入区里、权限/计划之后的切换器。
+ * - `conversation.input.overlay`：输入框卡片左外侧、贴卡片底边的切换器（卡片内部
+ *   的浮层座位，用 `position: absolute` 相对卡片定位）。
  *
  * 切换器是 **A1：开关关掉就根本不注册**，不是「注册了再渲染 null」（A3）。浏览器
  * 侧拿不到行配置，所以 `apply` 先 await 一次只读的 `{op:'ui'}`（见 `probe.ts`），

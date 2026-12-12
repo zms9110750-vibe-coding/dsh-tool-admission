@@ -67,12 +67,8 @@ export const zh = {
   'right.direct': '本配置直接设置',
   'right.byMode': '按模式兜底',
 
-  'switcher.label': '工具',
   'switcher.none': '未启用',
   'switcher.current': '工具：{name}',
-  'switcher.emptyTitle': '没有自定义配置',
-  'switcher.emptyHint': '请去左侧 UI 创建配置使用',
-  'switcher.failed': '切换失败，仍是原来的配置',
 
   'error.network': '无法连接宿主',
   'error.invalid-request': '请求不合法',
@@ -140,12 +136,8 @@ export const en: Messages = {
   'right.direct': 'Set on this config',
   'right.byMode': 'Decided by the mode',
 
-  'switcher.label': 'Tools',
   'switcher.none': 'Off',
   'switcher.current': 'Tools: {name}',
-  'switcher.emptyTitle': 'No custom configs',
-  'switcher.emptyHint': 'Create one in the panel on the left',
-  'switcher.failed': 'Switch failed; the previous config is still active',
 
   'error.network': 'Cannot reach the host',
   'error.invalid-request': 'Invalid request',

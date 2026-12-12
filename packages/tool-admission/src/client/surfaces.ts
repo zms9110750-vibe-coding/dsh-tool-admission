@@ -1,8 +1,8 @@
 /**
  * 三处界面的注册决策，**不含 React**。
  *
- * 拆出来的唯一理由是「`showSwitcher === false` 时根本不注册 `conversation.input.left`」
- * 这件事要能被 `node --test` 直接断言：把组件当参数传进来，这里就只做
+ * 拆出来的唯一理由是「`showSwitcher === false` 时根本不注册
+ * `conversation.input.overlay`」这件事要能被 `node --test` 直接断言：把组件当参数传进来，这里就只做
  * `slots.inject` / `slots.register` 的调用与顺序，不 import 任何 `.tsx`。
  *
  * 顺序是契约的一部分：
@@ -18,7 +18,7 @@ import { switcherEnabled } from './view.js'
 /** 主面板 key 与侧栏入口 id：两者必须相等。 */
 export const PANEL_ID = 'tool-admission'
 
-/** 切换器在 `conversation.input.left` 里的条目 id。 */
+/** 切换器在 `conversation.input.overlay` 里的条目 id。 */
 export const SWITCHER_ID = `${PANEL_ID}.switcher`
 
 /** 侧栏入口与切换器的排序；沿用现状。 */
@@ -122,8 +122,8 @@ export async function registerSwitcher(
   if (!switcherEnabled(ui)) return 'skipped'
 
   const { slots, components } = options
-  slots.inject('conversation.input.left', () => slots.register({
-    name: 'conversation.input.left',
+  slots.inject('conversation.input.overlay', () => slots.register({
+    name: 'conversation.input.overlay',
     id: SWITCHER_ID,
     order: SWITCHER_ORDER,
     locale: options.namespace,

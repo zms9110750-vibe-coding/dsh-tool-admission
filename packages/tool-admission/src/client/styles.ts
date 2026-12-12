@@ -249,40 +249,58 @@ export const STYLES = `
 .ta-error { font-size: 11px; color: var(--dsw-alias-state-error-primary); }
 
 /* ── 切换器 ───────────────────────────────────────────────────────────── */
-/* 不给后代做定位上下文：popover 走 createPortal(document.body) + position: fixed
-   + 显式像素坐标，父级是不是 positioned 与它无关（fixed 的包含块是视口）。
-   flex: none 让我们不参与输入区那一行的收缩，免得挤动权限/计划这些兄弟。
-   另外别给这里加 transform/filter/contain —— 那才真会劫持 fixed 的包含块。 */
-.ta-switcher { flex: none; display: inline-flex; }
-.ta-sw-btn {
-  display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px;
-  border-radius: 7px; cursor: pointer; font-size: 12px; max-width: 240px;
-  border: 1px solid var(--dsw-alias-border-l2); background: var(--dsw-alias-bg-layer-2);
+/* 座位是 conversation.input.overlay：宿主把它渲染在卡片内部一个零高、绝对定位的
+   锚点（[data-composer-overlay]，inset: 0 0 auto; height: 0）里，所以这里的
+   绝对定位相对的是那个锚点，不是卡片：
+   - left: -46px 恰好等于「卡片左边缘 - 46」（锚点横向撑满卡片，卡片无左右 padding）；
+   - 垂直不能用 bottom: 0（零高锚点的底边在卡片顶边），改由 --ta-card-h 算 top，
+     贴在卡片底边；--ta-card-h 由 ResizeObserver 观察卡片写出，没量到时 top: 0。
+   不写视口坐标、不量自己的位置。别给这里加 transform/filter/contain —— 那会劫持
+   position: fixed 后代的包含块（虽然菜单已经 portal 出去了）。 */
+.ta-switcher {
+  position: absolute; left: -46px; top: 0; z-index: 1;
+  display: block; width: 40px; height: 40px;
 }
-.ta-sw-btn:hover { background: var(--dsw-alias-interactive-bg-hover); }
-.ta-sw-btn[aria-expanded="true"] { border-color: var(--dsw-alias-brand-primary); color: var(--dsw-alias-brand-primary); }
-.ta-sw-label { color: var(--dsw-alias-label-secondary); }
-.ta-sw-value { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ta-sw-chev { font-size: 9px; color: var(--dsw-alias-label-tertiary); }
+.ta-switcher.anchored { top: calc(var(--ta-card-h) - 40px); }
+/* 挂载后第一帧还没量到卡片高度：先藏起来，避免在卡片顶边闪一下。 */
+.ta-switcher.pending { visibility: hidden; }
+/* 更窄时卡片几乎贴住对话滚动列的左缘，-46 会被宿主的滚动区裁掉；退到 -16 保住按钮。 */
+@media (max-width: 1083px) {
+  .ta-switcher { left: -16px; }
+}
 
-.ta-sw-pop {
-  position: fixed; z-index: 60; min-width: 200px; max-width: 280px; padding: 6px;
-  border-radius: 10px; border: 1px solid var(--dsw-alias-border-l2);
-  background: var(--dsw-alias-bg-layer-1); color: var(--dsw-alias-label-primary);
-  box-shadow: 0 8px 24px rgba(0, 0, 0, .18); font-size: 12px;
+.ta-sw-btn {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 40px; height: 40px; padding: 0; border-radius: 10px; cursor: pointer;
+  border: 1px solid var(--dsw-alias-border-l2); background: var(--dsw-alias-bg-layer-2);
+  color: var(--dsw-alias-label-secondary);
 }
+.ta-sw-btn:hover { background: var(--dsw-alias-interactive-bg-hover); color: var(--dsw-alias-label-primary); }
+.ta-sw-btn[aria-expanded="true"] { border-color: var(--dsw-alias-brand-primary); color: var(--dsw-alias-brand-primary); }
+
+/* 菜单走 createPortal(document.body) + position: fixed，父级是不是 positioned 与它
+   无关（fixed 的包含块是视口）。也因此它不在 .ta-root 里：box-sizing / font / color
+   的全局重置盖不到它，必须在这里显式写全。
+   宽度 max-content（最宽的那一项决定），上限由 placeMenu() 用内联 max-width 给；
+   内容超长时在 .ta-sw-item-name 上截断。8 项为上限，多出来滚动：
+   max-height = 8×30 的行高 + 12 的上下 padding + 2 的边框（box-sizing: border-box）。 */
+.ta-sw-pop {
+  position: fixed; z-index: 60; box-sizing: border-box;
+  width: max-content; max-height: calc(8 * 30px + 14px);
+  overflow-x: hidden; overflow-y: auto;
+  padding: 6px; border-radius: 10px; border: 1px solid var(--dsw-alias-border-l2);
+  background: var(--dsw-alias-bg-layer-1); color: var(--dsw-alias-label-primary);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, .18); font: inherit; font-size: 12px;
+}
+.ta-sw-pop button { box-sizing: border-box; font: inherit; color: inherit; }
 .ta-sw-item {
   display: flex; align-items: center; gap: 8px; width: 100%; height: 30px; padding: 0 8px;
   border: none; background: transparent; border-radius: 6px; cursor: pointer; text-align: left;
 }
-.ta-sw-item:hover { background: var(--dsw-alias-interactive-bg-hover); }
+.ta-sw-item:hover, .ta-sw-item:focus-visible { background: var(--dsw-alias-interactive-bg-hover); outline: none; }
 .ta-sw-item[aria-checked="true"] { color: var(--dsw-alias-brand-primary); }
-.ta-sw-item-name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ta-sw-tick { width: 12px; text-align: center; }
-.ta-sw-empty { padding: 8px; display: flex; flex-direction: column; gap: 4px; }
-.ta-sw-empty-title { font-size: 12px; }
-.ta-sw-empty-hint { font-size: 11px; color: var(--dsw-alias-label-tertiary); }
-.ta-sw-error { padding: 6px 8px; font-size: 11px; color: var(--dsw-alias-state-error-primary); }
+.ta-sw-item-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ta-sw-tick { flex: none; width: 12px; text-align: center; }
 `
 
 /** `document.head` 里那个 `<style>` 的标记属性；也是真机验收的查询条件。 */

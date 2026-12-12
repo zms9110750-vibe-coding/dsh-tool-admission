@@ -2,7 +2,7 @@
  * 三处界面的注册决策（不渲染、不需要 DOM）。
  *
  * 这里守的是 A1 的核心契约：`ui.showSwitcher === false` 时**一次都不调用**
- * `slots.inject('conversation.input.left')`；面板与侧栏入口则必须在探测
+ * `slots.inject('conversation.input.overlay')`；面板与侧栏入口则必须在探测
  * resolve 之前就已经注册（不受开关、不受网络失败影响）。
  */
 
@@ -88,13 +88,15 @@ test('面板与侧栏入口：同步注册，和切换器开关无关', () => {
   assert.equal(registers[1]?.inject, undefined)
 })
 
-test('showSwitcher=false：根本不注册 conversation.input.left', async () => {
+test('showSwitcher=false：根本不注册 conversation.input.overlay', async () => {
   const { slots, registers, injects } = fakeSlots()
   const outcome = await registerSurfaces(optionsOf(slots), async () => ({ showSwitcher: false }), () => false)
 
   assert.equal(outcome, 'skipped')
   assert.deepEqual(names(registers), ['main', 'sidebar.panellist'])
   assert.deepEqual(injectedOwners(injects), ['main', 'sidebar.panellist'])
+  assert.equal(registers.some(item => item.name === 'conversation.input.overlay'), false)
+  // 旧座位也必须彻底不再出现：迁移是替换，不是两处都注册。
   assert.equal(registers.some(item => item.name === 'conversation.input.left'), false)
 })
 
@@ -103,9 +105,9 @@ test('showSwitcher=true：第三处按原样注册', async () => {
   const outcome = await registerSurfaces(optionsOf(slots), async () => ({ showSwitcher: true }), () => false)
 
   assert.equal(outcome, 'registered')
-  assert.deepEqual(names(registers), ['main', 'sidebar.panellist', 'conversation.input.left'])
-  assert.deepEqual(injectedOwners(injects), ['main', 'sidebar.panellist', 'conversation.input.left'])
-  const switcher = registers.find(item => item.name === 'conversation.input.left')
+  assert.deepEqual(names(registers), ['main', 'sidebar.panellist', 'conversation.input.overlay'])
+  assert.deepEqual(injectedOwners(injects), ['main', 'sidebar.panellist', 'conversation.input.overlay'])
+  const switcher = registers.find(item => item.name === 'conversation.input.overlay')
   assert.ok(switcher)
   assert.equal(switcher.id, SWITCHER_ID)
   assert.equal(switcher.order, SWITCHER_ORDER)
@@ -122,7 +124,7 @@ test('探测读不到（失败/超时/老 Host）：按 true 兜底照常注册'
     const { slots, registers } = fakeSlots()
     const outcome = await registerSurfaces(optionsOf(slots), probe, () => false)
     assert.equal(outcome, 'registered')
-    assert.deepEqual(names(registers), ['main', 'sidebar.panellist', 'conversation.input.left'])
+    assert.deepEqual(names(registers), ['main', 'sidebar.panellist', 'conversation.input.overlay'])
   }
 })
 
@@ -136,7 +138,7 @@ test('await 之前面板已注册：探测悬而未决也不挡 main / sidebar',
 
   release({ showSwitcher: true })
   assert.equal(await pending, 'registered')
-  assert.deepEqual(names(registers), ['main', 'sidebar.panellist', 'conversation.input.left'])
+  assert.deepEqual(names(registers), ['main', 'sidebar.panellist', 'conversation.input.overlay'])
 })
 
 test('插件在探测期间被卸载：不再注册切换器，也不抛', async () => {
