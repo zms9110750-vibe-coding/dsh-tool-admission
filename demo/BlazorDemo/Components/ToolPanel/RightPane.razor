@@ -1,0 +1,39 @@
+@using BlazorDemo.Models
+
+<div class="ta-col ta-right">
+    <ModeBar Config="@Config" OnSetMode="@OnSetMode" />
+
+    <ToolList Tools="@Tools"
+              Groups="@Groups"
+              Config="@Config"
+              Search="@Search"
+              FilterReadOnly="@FilterReadOnly"
+              FilterDestructive="@FilterDestructive"
+              FilterIdempotent="@FilterIdempotent"
+              FilterOpenWorld="@FilterOpenWorld"
+              OnToolClick="@OnToolClick" />
+
+    <FilterBar Search="@Search"
+               FilterReadOnly="@FilterReadOnly"
+               FilterDestructive="@FilterDestructive"
+               FilterIdempotent="@FilterIdempotent"
+               FilterOpenWorld="@FilterOpenWorld"
+               OnSearch="@OnSearch"
+               OnFilter="@OnFilter" />
+</div>
+
+@code {
+    [Parameter] public List<ToolItem> Tools { get; set; } = new();
+    [Parameter] public List<Group> Groups { get; set; } = new();
+    [Parameter] public Config? Config { get; set; }
+    [Parameter] public string Search { get; set; } = "";
+    [Parameter] public bool? FilterReadOnly { get; set; }
+    [Parameter] public bool? FilterDestructive { get; set; }
+    [Parameter] public bool? FilterIdempotent { get; set; }
+    [Parameter] public bool? FilterOpenWorld { get; set; }
+
+    [Parameter] public EventCallback<ToolItem> OnToolClick { get; set; }
+    [Parameter] public EventCallback<bool> OnSetMode { get; set; }
+    [Parameter] public EventCallback<string> OnSearch { get; set; }
+    [Parameter] public EventCallback<(string Meta, bool? Value)> OnFilter { get; set; }
+}

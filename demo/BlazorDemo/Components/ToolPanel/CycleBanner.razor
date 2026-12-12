@@ -1,0 +1,8 @@
+@if (Visible)
+{
+    <div class="ta-cycle">配置损坏：引用成环（该配置不参与判定）</div>
+}
+
+@code {
+    [Parameter] public bool Visible { get; set; }
+}

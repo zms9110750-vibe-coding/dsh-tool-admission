@@ -1,0 +1,32 @@
+@using BlazorDemo.Models
+
+<div class="ta-col ta-mid">
+    <GroupTabs Groups="@Groups"
+               CurrentGroupId="@CurrentGroupId"
+               SelectedConfig="@SelectedConfig"
+               OnSelectGroup="@OnSelectGroup" />
+
+    <SubGroupTabs SubGroups="@SubGroups"
+                  EnabledSubs="@EnabledSubs"
+                  OnToggleSub="@OnToggleSub" />
+
+    <GraphCanvas Groups="@Groups"
+                 CurrentGroupId="@CurrentGroupId"
+                 SelectedConfig="@SelectedConfig"
+                 EnabledSubs="@EnabledSubs"
+                 OnCardClick="@OnCardClick"
+                 OnCardReset="@OnCardReset" />
+</div>
+
+@code {
+    [Parameter] public List<Group> Groups { get; set; } = new();
+    [Parameter] public string CurrentGroupId { get; set; } = "";
+    [Parameter] public Config? SelectedConfig { get; set; }
+    [Parameter] public IEnumerable<string> SubGroups { get; set; } = Array.Empty<string>();
+    [Parameter] public HashSet<string> EnabledSubs { get; set; } = new();
+
+    [Parameter] public EventCallback<string> OnSelectGroup { get; set; }
+    [Parameter] public EventCallback<string> OnToggleSub { get; set; }
+    [Parameter] public EventCallback<Config> OnCardClick { get; set; }
+    [Parameter] public EventCallback<Config> OnCardReset { get; set; }
+}
