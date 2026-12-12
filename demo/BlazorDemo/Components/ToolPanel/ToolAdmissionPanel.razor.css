@@ -1,0 +1,7 @@
+.ta-app { display: flex; flex-direction: column; height: 100vh; padding: 16px 20px 12px; gap: 12px; }
+.ta-header { display: flex; align-items: baseline; gap: 12px; }
+.ta-title { font-size: 20px; font-weight: 650; }
+.ta-sub { font-size: 12px; color: #6b7280; }
+.ta-header-right { margin-left: auto; }
+.ta-chip { font-size: 12px; color: #3d5afe; background: #eef3ff; border: 1px solid #c6d4ff; border-radius: 12px; padding: 4px 10px; }
+.ta-main { display: grid; grid-template-columns: clamp(200px, 24%, 320px) minmax(0, 1fr) clamp(180px, 22%, 300px); gap: 12px; flex: 1; min-height: 0; }

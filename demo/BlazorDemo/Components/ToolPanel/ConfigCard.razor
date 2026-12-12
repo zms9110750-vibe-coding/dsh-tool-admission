@@ -1,0 +1,41 @@
+@using BlazorDemo.Models
+
+<div class="@CardClass" @onclick="() => OnClick.InvokeAsync(Card)">
+    <div class="ta-card-name" title="@Card.Name">@Card.DisplayName</div>
+
+    @if (Card.Broken)
+    {
+        <div class="ta-card-bad">配置损坏，引用成环</div>
+    }
+
+    @if (IsReferenced)
+    {
+        <div class="ta-card-tick">✓</div>
+    }
+
+    @if (IsRefDirty)
+    {
+        <DirtyMark OnReset="@(() => OnReset.InvokeAsync(Card))" />
+    }
+</div>
+
+@code {
+    [Parameter] public Config Card { get; set; } = new();
+    [Parameter] public bool IsCurrent { get; set; }
+    [Parameter] public bool IsReferenced { get; set; }
+    [Parameter] public bool IsRefDirty { get; set; }
+    [Parameter] public EventCallback<Config> OnClick { get; set; }
+    [Parameter] public EventCallback<Config> OnReset { get; set; }
+
+    private string CardClass
+    {
+        get
+        {
+            var cls = "ta-card";
+            if (IsCurrent) cls += " cur";
+            if (Card.Broken) cls += " broken";
+            if (IsReferenced) cls += " reffed";
+            return cls;
+        }
+    }
+}

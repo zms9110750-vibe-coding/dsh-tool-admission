@@ -1,0 +1,2 @@
+.ta-filter { border-top: 1px solid #eceef3; padding-top: 10px; display: flex; flex-direction: column; gap: 8px; }
+.ta-meta { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }

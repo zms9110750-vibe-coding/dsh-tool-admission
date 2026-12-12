@@ -1,0 +1,14 @@
+.ta-tool { display: flex; align-items: center; gap: 8px; height: 34px; padding: 0 8px; border-radius: 6px; cursor: pointer; }
+.ta-tool:hover { background: #f7f9ff; }
+.ta-tool.disabled { cursor: default; opacity: .75; }
+.ta-box { display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; border-radius: 4px; border: 1.5px solid #b9c0ca; background: #fff; flex: none; }
+.ta-box.data { background: #e9ebef; border-color: #111; }
+.ta-box.white { background: #fdecec; border-color: #e05a5a; }
+.ta-box.black { background: #e7f6ee; border-color: #2f9e63; }
+.ta-box.inherited { background: #f7f8fa; border-color: #9aa3b2; border-style: dashed; }
+.ta-box.off { opacity: .6; }
+.ta-box-mark { display: block; }
+.ta-box-mark.ok { color: #2f9e63; }
+.ta-box-mark.bad { color: #e05a5a; }
+.ta-box-mark.inherited { opacity: .65; }
+.ta-tool-name { flex: 1; font-size: 13px; }

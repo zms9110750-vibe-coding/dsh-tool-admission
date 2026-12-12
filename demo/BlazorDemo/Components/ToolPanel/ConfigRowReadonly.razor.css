@@ -1,0 +1,6 @@
+.ta-row { display: flex; align-items: center; gap: 8px; min-height: 34px; padding: 0 10px; border: 1px solid #e8ebf1; border-radius: 8px; background: #fff; cursor: pointer; }
+.ta-row.sel { border-color: #3d5afe; background: #f5f8ff; }
+.ta-row.nested { margin-left: 14px; }
+.ta-row.broken { flex-direction: column; align-items: flex-start; padding: 8px 10px; gap: 2px; background: #fff7f7; border-color: #e9b4b4; }
+.ta-name { flex: 1; font-size: 13px; }
+.ta-row-bad { font-size: 11px; color: #c0392b; }

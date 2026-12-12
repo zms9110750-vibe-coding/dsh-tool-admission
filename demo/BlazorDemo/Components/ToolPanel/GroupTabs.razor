@@ -1,0 +1,24 @@
+@using BlazorDemo.Models
+
+<div class="ta-grouptabs">
+    @foreach (var group in Groups)
+    {
+        var count = SelectedConfig?.Refs.Count(r => r.StartsWith(group.Id + "/", StringComparison.Ordinal)) ?? 0;
+
+        <button class="ta-grouptab @(group.Id == CurrentGroupId ? "on" : "")"
+                @onclick="() => OnSelectGroup.InvokeAsync(group.Id)">
+            @group.Display
+            @if (count > 0)
+            {
+                <span class="ta-count">@count</span>
+            }
+        </button>
+    }
+</div>
+
+@code {
+    [Parameter] public List<Group> Groups { get; set; } = new();
+    [Parameter] public string CurrentGroupId { get; set; } = "";
+    [Parameter] public Config? SelectedConfig { get; set; }
+    [Parameter] public EventCallback<string> OnSelectGroup { get; set; }
+}

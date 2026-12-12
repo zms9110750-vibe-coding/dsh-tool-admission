@@ -1,0 +1,9 @@
+<div class="ta-tabs">
+    <button class="ta-tab @(UserTab ? "on" : "")" @onclick="() => OnTab.InvokeAsync(true)">用户配置</button>
+    <button class="ta-tab @(!UserTab ? "on" : "")" @onclick="() => OnTab.InvokeAsync(false)">外部配置</button>
+</div>
+
+@code {
+    [Parameter] public bool UserTab { get; set; }
+    [Parameter] public EventCallback<bool> OnTab { get; set; }
+}

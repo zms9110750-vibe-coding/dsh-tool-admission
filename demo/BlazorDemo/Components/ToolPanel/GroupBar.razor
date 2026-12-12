@@ -1,0 +1,13 @@
+@using BlazorDemo.Models
+
+<div class="ta-group" @onclick="() => OnToggleGroup.InvokeAsync(Group)">
+    <span class="ta-group-name">@(Group.Expanded ? "▾" : "▸") @Group.Display</span>
+    <span class="ta-switch @(Group.Working ? "on" : "")" title="不工作"
+          @onclick:stopPropagation="true" @onclick="() => OnToggleWorking.InvokeAsync(Group)"></span>
+</div>
+
+@code {
+    [Parameter] public Group Group { get; set; } = new();
+    [Parameter] public EventCallback<Group> OnToggleGroup { get; set; }
+    [Parameter] public EventCallback<Group> OnToggleWorking { get; set; }
+}

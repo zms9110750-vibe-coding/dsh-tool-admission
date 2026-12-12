@@ -1,0 +1,27 @@
+@using BlazorDemo.Models
+
+<div class="ta-switcher">
+    <span class="ta-sw-label">工具</span>
+    @if (Candidates.Count == 0)
+    {
+        <span class="ta-sw-empty">没有自定义配置，请去左侧 UI 创建配置使用</span>
+    }
+    else
+    {
+        <select class="ta-sw-select" value="@(ActiveName ?? "")"
+                @onchange="e => OnActivate.InvokeAsync(string.IsNullOrEmpty(e.Value?.ToString()) ? null : e.Value.ToString())">
+            <option value="">未启用</option>
+            @foreach (var c in Candidates)
+            {
+                <option value="@c.Name">@c.Name</option>
+            }
+        </select>
+        <span class="ta-sw-hint">@(ActiveName is null ? "未启用" : $"生效：{ActiveName}")</span>
+    }
+</div>
+
+@code {
+    [Parameter] public List<(string Key, string Name)> Candidates { get; set; } = new();
+    [Parameter] public string? ActiveName { get; set; }
+    [Parameter] public EventCallback<string?> OnActivate { get; set; }
+}

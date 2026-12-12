@@ -1,0 +1,11 @@
+<div class="ta-msg">
+    <div class="ta-msg-title">拒绝话术</div>
+    <textarea class="ta-textarea" rows="5" placeholder="留空则使用引擎兜底话术"
+              value="@Value"
+              @onchange="e => OnChange.InvokeAsync(e.Value?.ToString() ?? string.Empty)"></textarea>
+</div>
+
+@code {
+    [Parameter] public string? Value { get; set; }
+    [Parameter] public EventCallback<string> OnChange { get; set; }
+}

@@ -1,0 +1,23 @@
+.ta-canvas { flex: 1; overflow: auto; display: flex; gap: 0; align-items: flex-start; padding: 8px 4px; }
+.ta-lane { position: relative; display: flex; flex-direction: column; gap: 12px; min-width: 150px; margin-right: 16px; }
+.ta-lane.has-gap { margin-right: 0; }
+
+.ta-lane-head {
+    font-size: 11px;
+    color: #9aa3b2;
+    letter-spacing: .04em;
+    padding-left: 2px;
+}
+
+.ta-sep {
+    flex: none;
+    width: 16px;
+    height: 100%;
+    align-self: flex-start;
+    background-image:
+        linear-gradient(#c9cfd9, #c9cfd9),
+        linear-gradient(#c9cfd9, #c9cfd9);
+    background-size: 2px 100%, 2px 100%;
+    background-position: 4px 0, 10px 0;
+    background-repeat: no-repeat;
+}

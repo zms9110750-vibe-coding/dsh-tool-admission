@@ -1,0 +1,5 @@
+.ta-switcher { display: flex; align-items: center; gap: 10px; padding: 8px 12px; border: 1px solid #e3e6ec; border-radius: 10px; background: #fff; }
+.ta-sw-label { font-size: 12px; color: #6b7280; }
+.ta-sw-select { height: 30px; min-width: 160px; border: 1px solid #c6d4ff; border-radius: 6px; background: #eef3ff; font: inherit; font-size: 12px; padding: 0 8px; }
+.ta-sw-hint { font-size: 12px; color: #6b7280; }
+.ta-sw-empty { font-size: 12px; color: #c0392b; }

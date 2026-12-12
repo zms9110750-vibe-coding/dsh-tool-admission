@@ -1,0 +1,17 @@
+@using BlazorDemo.Models
+
+<div class="ta-row plain @(Selected ? "sel" : "") @(Nested ? "nested" : "") @(Config.Broken ? "broken" : "")"
+     @onclick="() => OnSelect.InvokeAsync(Config)">
+    <span class="ta-name">@Config.DisplayName</span>
+    @if (Config.Broken)
+    {
+        <div class="ta-row-bad">配置损坏，引用成环</div>
+    }
+</div>
+
+@code {
+    [Parameter] public Config Config { get; set; } = new();
+    [Parameter] public bool Selected { get; set; }
+    [Parameter] public bool Nested { get; set; }
+    [Parameter] public EventCallback<Config> OnSelect { get; set; }
+}

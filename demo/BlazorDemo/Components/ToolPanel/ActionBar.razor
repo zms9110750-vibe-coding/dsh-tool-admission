@@ -1,0 +1,34 @@
+<div class="ta-bar">
+    @if (MultiMode)
+    {
+        <button class="ta-btn primary" disabled="@(CheckedCount == 0)" @onclick="() => OnDeleteChecked.InvokeAsync()">
+            删除 @CheckedCount 个
+        </button>
+        <button class="ta-btn ghost" @onclick="() => OnToggleMulti.InvokeAsync()">取消</button>
+    }
+    else
+    {
+        <button class="ta-btn primary" @onclick="() => OnNewConfig.InvokeAsync()">新建配置</button>
+        <button class="ta-btn ghost" @onclick="() => OnToggleMulti.InvokeAsync()">多选删除</button>
+    }
+</div>
+
+@if (ConfirmText is not null)
+{
+    <div class="ta-confirm">
+        <span class="ta-confirm-text">@ConfirmText</span>
+        <button class="ta-btn danger" @onclick="() => OnConfirmDelete.InvokeAsync()">确认删除</button>
+        <button class="ta-btn ghost" @onclick="() => OnCancelDelete.InvokeAsync()">取消</button>
+    </div>
+}
+
+@code {
+    [Parameter] public bool MultiMode { get; set; }
+    [Parameter] public int CheckedCount { get; set; }
+    [Parameter] public string? ConfirmText { get; set; }
+    [Parameter] public EventCallback OnNewConfig { get; set; }
+    [Parameter] public EventCallback OnToggleMulti { get; set; }
+    [Parameter] public EventCallback OnDeleteChecked { get; set; }
+    [Parameter] public EventCallback OnConfirmDelete { get; set; }
+    [Parameter] public EventCallback OnCancelDelete { get; set; }
+}

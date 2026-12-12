@@ -1,0 +1,16 @@
+{
+  "//": "浏览器半端只做类型检查：产物由 scripts/build-client.mjs 用 esbuild 打成 lib/client.js。",
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "strict": true,
+    "noEmit": true,
+    "skipLibCheck": true,
+    "isolatedModules": true,
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "jsx": "react",
+    "types": []
+  },
+  "include": ["src/client/**/*"]
+}

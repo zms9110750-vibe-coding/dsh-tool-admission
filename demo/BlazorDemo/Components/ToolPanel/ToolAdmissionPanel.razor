@@ -1,0 +1,441 @@
+@using BlazorDemo.Models
+
+<div class="ta-app">
+
+    <header class="ta-header">
+        <div class="ta-title">工具授权</div>
+        <div class="ta-sub">按组管理可用工具 · 每组一个生效配置</div>
+
+    </header>
+
+    <div class="ta-main">
+        <LeftPane Groups="@Groups"
+                  UserTab="@UserTab"
+                  SelectedKey="@SelectedKey"
+                  MultiMode="@MultiMode"
+                  CheckedKeys="@CheckedKeys"
+                  RenamingKey="@RenamingKey"
+                  RenameText="@RenameText"
+                  ConfirmText="@DeleteConfirmText"
+                  OnTab="@SwitchTab"
+                  OnSelect="@SelectConfig"
+                  OnNewConfig="@NewConfig"
+                  OnToggleMulti="@ToggleMulti"
+                  OnToggleChecked="@ToggleChecked"
+                  OnDeleteChecked="@DeleteChecked"
+                  OnConfirmDelete="@ConfirmDelete"
+                  OnCancelDelete="@CancelDelete"
+                  OnToggleCandidate="@ToggleCandidate"
+                  OnStartRename="@StartRename"
+                  OnCommitRename="@CommitRename"
+                  OnCancelRename="@CancelRename"
+                  OnRenameTextChanged="@OnRenameTextChanged"
+                  OnMessageChanged="@OnMessageChanged"
+                  OnToggleGroup="@ToggleGroup"
+                  OnToggleWorking="@ToggleWorking" />
+
+        <MiddlePane Groups="@Groups"
+                    CurrentGroupId="@CurrentGroupId"
+                    SelectedConfig="@SelectedConfig"
+                    SubGroups="@SubGroups"
+                    EnabledSubs="@EnabledSubs"
+                    OnSelectGroup="@SelectGroup"
+                    OnToggleSub="@ToggleSub"
+                    OnCardClick="@CardClick"
+                    OnCardReset="@ResetRefEdge" />
+
+        <RightPane Tools="@Tools"
+                   Groups="@Groups"
+                   Config="@SelectedConfig"
+                   Search="@ToolSearch"
+                   FilterReadOnly="@FilterReadOnly"
+                   FilterDestructive="@FilterDestructive"
+                   FilterIdempotent="@FilterIdempotent"
+                   FilterOpenWorld="@FilterOpenWorld"
+                   OnToolClick="@CycleTool"
+                   OnSetMode="@SetMode"
+                   OnSearch="@SetSearch"
+                   OnFilter="@SetFilter" />
+    </div>
+
+    <SessionSwitcher Candidates="@Candidates"
+                     ActiveName="@ActiveName"
+                     OnActivate="@Activate" />
+</div>
+
+@code {
+    private readonly List<Group> Groups = new()
+    {
+        new Group
+        {
+            Id = "taskboard", Display = "任务板", External = true,
+            Configs =
+            {
+                new Config
+                {
+                    Name = "全局/调研", GroupId = "taskboard",
+                    Edges = { ["read"] = EdgeState.Include },
+                },
+                new Config
+                {
+                    Name = "卡级/实现", GroupId = "taskboard",
+                    Refs = { "taskboard/全局/调研" },
+                    Edges = { ["read"] = EdgeState.Include, ["write"] = EdgeState.Include },
+                },
+                new Config
+                {
+                    Name = "全局/验收", GroupId = "taskboard",
+                    Refs = { "taskboard/卡级/实现" },
+                    Edges = { ["read"] = EdgeState.Include, ["write"] = EdgeState.Exclude },
+                },
+                new Config
+                {
+                    Name = "全局/复盘", GroupId = "taskboard",
+                    Refs = { "taskboard/全局/验收" },
+                },
+                new Config
+                {
+                    Name = "全局/归档", GroupId = "taskboard",
+                    Refs = { "taskboard/全局/复盘" },
+                },
+                new Config
+                {
+                    Name = "全局/损坏", GroupId = "taskboard", Broken = true,
+                },
+            },
+        },
+        new Group
+        {
+            Id = "mcp", Display = "MCP", External = true,
+            Configs =
+            {
+                new Config
+                {
+                    Name = "browser/默认", GroupId = "mcp",
+                    Edges = { ["mcp__browser__open"] = EdgeState.Include, ["mcp__browser__read"] = EdgeState.Include },
+                },
+                new Config
+                {
+                    Name = "browser/只读", GroupId = "mcp", Locked = true,
+                    Edges = { ["mcp__browser__open"] = EdgeState.Exclude },
+                },
+            },
+        },
+        new Group
+        {
+            Id = "user", Display = "用户",
+            Configs =
+            {
+                new Config
+                {
+                    Name = "只读", GroupId = "user", IsUserConfig = true, Listed = true,
+                    Refs = { "taskboard/全局/调研" },
+                    Edges = { ["read"] = EdgeState.Include, ["write"] = EdgeState.Exclude, ["pwsh"] = EdgeState.Exclude },
+                    Message = "工具「{tool}」被本配置关闭，请询问用户意图。",
+                },
+                new Config
+                {
+                    Name = "演示", GroupId = "user", IsUserConfig = true,
+                    Edges = { ["read"] = EdgeState.Include },
+                },
+            },
+        },
+    };
+    private readonly List<ToolItem> Tools = new()
+    {
+        new ToolItem { Name = "read", Source = "内置" },
+        new ToolItem { Name = "write", Source = "内置" },
+        new ToolItem { Name = "pwsh", Source = "内置" },
+        new ToolItem { Name = "edit", Source = "内置" },
+        new ToolItem { Name = "glob", Source = "内置" },
+        new ToolItem { Name = "grep", Source = "内置" },
+        new ToolItem { Name = "mcp__browser__open", Source = "browser", IsMcp = true },
+        new ToolItem { Name = "mcp__browser__read", Source = "browser", IsMcp = true, ReadOnly = true },
+        new ToolItem { Name = "mcp__browser__click", Source = "browser", IsMcp = true, Destructive = true },
+        new ToolItem { Name = "mcp__github__search_repositories", Source = "github", IsMcp = true, ReadOnly = true },
+    };
+
+    private bool UserTab = true;
+    private string? SelectedKey;
+    private string CurrentGroupId = "taskboard";
+    private bool MultiMode;
+    private string? RenamingKey;
+    private string RenameText = "";
+    private readonly HashSet<string> CheckedKeys = new();
+    private readonly HashSet<string> EnabledSubs = new();
+
+    private string ToolSearch = "";
+    private bool? FilterReadOnly;
+    private bool? FilterDestructive;
+    private bool? FilterIdempotent;
+    private bool? FilterOpenWorld;
+
+    private string? ActiveName;
+    private List<Config>? PendingDelete;
+    private string DeleteHint = "";
+
+    private string? DeleteConfirmText => PendingDelete is null ? null : DeleteHint;
+
+    private Config? SelectedConfig => FindConfig(SelectedKey);
+
+    private Group CurrentGroup => Groups.First(g => g.Id == CurrentGroupId);
+
+    private Group UserGroup => Groups.First(g => !g.External);
+
+    private List<(string Key, string Name)> Candidates
+        => UserGroup.Configs.Where(c => c.Listed).Select(c => (c.Key, c.Name)).ToList();
+
+    private IEnumerable<string> SubGroups
+        => CurrentGroup.Configs
+            .Select(c => c.Name.Contains('/') ? c.Name[..c.Name.IndexOf('/')] : null)
+            .Where(s => !string.IsNullOrEmpty(s))
+            .Select(s => s!)
+            .Distinct()
+            .OrderBy(s => s);
+
+    protected override void OnInitialized()
+    {
+        foreach (var config in Groups.SelectMany(g => g.Configs)) config.CaptureBaseline();
+        SelectedKey = null;
+        EnabledSubs.Add("全局");
+        SyncSubGroups();
+    }
+
+    private void SyncSubGroups()
+    {
+        var subs = SubGroups.ToList();
+        if (subs.Count == 0)
+        {
+            EnabledSubs.Clear();
+            return;
+        }
+
+        if (!subs.Any(s => EnabledSubs.Contains(s)))
+        {
+            foreach (var s in subs) EnabledSubs.Add(s);
+        }
+    }
+
+    private Config? FindConfig(string? key)
+    {
+        if (string.IsNullOrEmpty(key)) return null;
+        var slash = key.IndexOf('/');
+        if (slash < 0) return null;
+        var groupId = key[..slash];
+        var name = key[(slash + 1)..];
+        return Groups.FirstOrDefault(g => g.Id == groupId)?.Configs.FirstOrDefault(c => c.Name == name);
+    }
+
+    private void SwitchTab(bool userTab) => UserTab = userTab;
+
+    private void SelectConfig(Config config)
+    {
+        SelectedKey = config.Key;
+        RenamingKey = null;
+        SyncSubGroups();
+    }
+
+    private void SelectGroup(string groupId)
+    {
+        CurrentGroupId = groupId;
+        SyncSubGroups();
+    }
+
+    private void ToggleSub(string sub)
+    {
+        if (!EnabledSubs.Remove(sub)) EnabledSubs.Add(sub);
+    }
+
+    private static void MarkDirty(Config config)
+    {
+        if (!config.IsUserConfig) config.IsDirty = true;
+    }
+
+    // 点脏标记：删掉这条引用的覆盖，改用基线的值。
+    private void ResetRefEdge(Config card)
+    {
+        var selected = SelectedConfig;
+        if (selected is null || selected.IsUserConfig) return;
+
+        selected.RefOverrides.Remove(card.Key);
+        var inBaseline = selected.BaselineRefs.Contains(card.Key);
+        var inRefs = selected.Refs.Contains(card.Key);
+        if (inBaseline && !inRefs) selected.Refs.Add(card.Key);
+        if (!inBaseline && inRefs) selected.Refs.Remove(card.Key);
+    }
+
+    // 点卡：加/删这条引用；当前编辑配置是外部配置时，写一条持久化覆盖。
+    private void CardClick(Config card)
+    {
+        var selected = SelectedConfig;
+        if (selected is null || card.Key == selected.Key) return;
+        if (selected.Locked) return;
+
+        var nowIn = selected.Refs.Remove(card.Key);
+        if (!nowIn) selected.Refs.Add(card.Key);
+
+        if (!selected.IsUserConfig) selected.RefOverrides[card.Key] = !nowIn;
+    }
+
+    private void CycleTool(ToolItem tool)
+    {
+        var config = SelectedConfig;
+        if (config is null || config.Locked) return;
+
+        var next = config.StateOf(tool.Name) switch
+        {
+            EdgeState.Unset => EdgeState.Include,
+            EdgeState.Include => EdgeState.Exclude,
+            _ => EdgeState.Unset,
+        };
+
+        if (next == EdgeState.Unset) config.Edges.Remove(tool.Name);
+        else config.Edges[tool.Name] = next;
+
+        MarkDirty(config);
+    }
+
+    private void SetMode(bool blacklist)
+    {
+        if (SelectedConfig is null || SelectedConfig.Locked) return;
+        SelectedConfig.IsBlacklist = blacklist;
+        MarkDirty(SelectedConfig);
+    }
+
+    private void SetSearch(string value) => ToolSearch = value;
+
+    private void SetFilter((string Meta, bool? Value) filter)
+    {
+        switch (filter.Meta)
+        {
+            case "readonly": FilterReadOnly = filter.Value; break;
+            case "destructive": FilterDestructive = filter.Value; break;
+            case "idempotent": FilterIdempotent = filter.Value; break;
+            case "openworld": FilterOpenWorld = filter.Value; break;
+        }
+    }
+
+    private void NewConfig()
+    {
+        var index = 1;
+        while (UserGroup.Configs.Any(c => c.Name == $"配置 {index}")) index++;
+        var config = new Config
+        {
+            Name = $"配置 {index}",
+            GroupId = "user",
+            IsUserConfig = true,
+            Listed = false,
+        };
+        UserGroup.Configs.Add(config);
+        SelectConfig(config);
+        StartRename(config);
+    }
+
+    private void ToggleMulti()
+    {
+        MultiMode = !MultiMode;
+        if (!MultiMode) CheckedKeys.Clear();
+    }
+
+    private void ToggleChecked(Config config)
+    {
+        if (!MultiMode) return;
+        if (!CheckedKeys.Remove(config.Key)) CheckedKeys.Add(config.Key);
+    }
+
+    private void DeleteChecked()
+    {
+        if (CheckedKeys.Count == 0) return;
+        var doomed = UserGroup.Configs.Where(c => CheckedKeys.Contains(c.Key)).ToList();
+        if (doomed.Count == 0) return;
+
+        var keys = doomed.Select(c => c.Key).ToHashSet();
+        var referencing = Groups.SelectMany(g => g.Configs)
+            .Where(c => !keys.Contains(c.Key))
+            .Where(c => c.Refs.Any(keys.Contains))
+            .Select(c => c.Key)
+            .Distinct()
+            .ToList();
+
+        if (referencing.Count > 0)
+        {
+            PendingDelete = doomed;
+            DeleteHint = $"这 {doomed.Count} 条配置被 {referencing.Count} 条配置引用，删除会一并清掉这些引用。";
+            return;
+        }
+
+        RemoveConfigs(doomed);
+    }
+
+    private void ConfirmDelete()
+    {
+        if (PendingDelete is null) return;
+        RemoveConfigs(PendingDelete);
+    }
+
+    private void CancelDelete()
+    {
+        PendingDelete = null;
+        DeleteHint = "";
+    }
+
+    private void RemoveConfigs(List<Config> doomed)
+    {
+        var keys = doomed.Select(c => c.Key).ToHashSet();
+        foreach (var c in doomed) UserGroup.Configs.Remove(c);
+
+        foreach (var config in Groups.SelectMany(g => g.Configs))
+        {
+            config.Refs.RemoveAll(keys.Contains);
+            config.BaselineRefs.RemoveAll(keys.Contains);
+            foreach (var key in keys) config.RefOverrides.Remove(key);
+        }
+
+        if (SelectedKey is not null && keys.Contains(SelectedKey)) SelectedKey = null;
+
+        PendingDelete = null;
+        DeleteHint = "";
+        CheckedKeys.Clear();
+        MultiMode = false;
+    }
+
+    private void ToggleCandidate(Config config)
+    {
+        if (!config.IsUserConfig) return;
+        config.Listed = !config.Listed;
+    }
+
+    private void StartRename(Config config)
+    {
+        RenamingKey = config.Key;
+        RenameText = config.Name;
+    }
+
+    private void OnRenameTextChanged(string value) => RenameText = value;
+
+    private void CancelRename() => RenamingKey = null;
+
+    private void CommitRename(Config config)
+    {
+        var name = RenameText.Trim();
+        if (name.Length > 0 && config.Key == RenamingKey)
+        {
+            config.RenameTo(name);
+        }
+        RenamingKey = null;
+    }
+
+    private void OnMessageChanged(string value)
+    {
+        if (SelectedConfig is not null) SelectedConfig.Message = value;
+    }
+
+    private void ToggleGroup(Group group) => group.Expanded = !group.Expanded;
+
+    private void ToggleWorking(Group group) => group.Working = !group.Working;
+
+    private void Activate(string? name)
+    {
+        ActiveName = name;
+    }
+}

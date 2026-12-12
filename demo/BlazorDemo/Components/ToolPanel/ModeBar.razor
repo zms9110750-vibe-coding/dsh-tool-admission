@@ -1,0 +1,22 @@
+@using BlazorDemo.Models
+
+<div class="ta-modebar">
+    @if (Config is null)
+    {
+        <span class="ta-mode-note">未选中配置</span>
+    }
+    else if (Config.Locked)
+    {
+        <span class="ta-mode-note">此配置被来源锁定</span>
+    }
+    else
+    {
+        <button class="ta-mode @(Config.IsBlacklist ? "" : "on")" @onclick="() => OnSetMode.InvokeAsync(false)">白名单</button>
+        <button class="ta-mode @(Config.IsBlacklist ? "on" : "")" @onclick="() => OnSetMode.InvokeAsync(true)">黑名单</button>
+    }
+</div>
+
+@code {
+    [Parameter] public Config? Config { get; set; }
+    [Parameter] public EventCallback<bool> OnSetMode { get; set; }
+}

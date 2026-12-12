@@ -8,3 +8,7 @@
 # 依赖与编译产物
 node_modules/
 packages/*/lib/
+
+# demo 的编译产物
+demo/**/bin/
+demo/**/obj/

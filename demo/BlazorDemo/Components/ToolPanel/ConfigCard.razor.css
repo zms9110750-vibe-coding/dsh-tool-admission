@@ -1,0 +1,7 @@
+.ta-card { position: relative; width: 160px; min-height: 56px; padding: 10px 12px; border: 1px solid #dfe3ea; border-radius: 10px; background: #fff; cursor: pointer; display: flex; flex-direction: column; justify-content: center; gap: 2px; }
+.ta-card.cur { border: 2px solid #1b1f24; }
+.ta-card.reffed { background: #eef3ff; border-color: #3d5afe; }
+.ta-card.broken { background: #fdecec; border-color: #e05a5a; }
+.ta-card-name { font-size: 13px; }
+.ta-card-bad { font-size: 11px; color: #c0392b; }
+.ta-card-tick { position: absolute; right: 8px; top: 8px; color: #3d5afe; font-size: 12px; }

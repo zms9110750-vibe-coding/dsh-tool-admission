@@ -1,0 +1,17 @@
+.ta-mark-box {
+    position: absolute;
+    right: 6px;
+    bottom: 6px;
+    width: 20px;
+    height: 20px;
+    padding: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border: 1px solid #cfd4dc;
+    border-radius: 4px;
+    background: #fff;
+    color: #4a5160;
+    cursor: pointer;
+}
+.ta-mark-box:hover { border-color: #3d5afe; color: #3d5afe; }

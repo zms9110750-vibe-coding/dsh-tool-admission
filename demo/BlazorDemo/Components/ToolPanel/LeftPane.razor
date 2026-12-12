@@ -1,0 +1,70 @@
+@using BlazorDemo.Models
+
+<div class="ta-col ta-left">
+    <PaneTabs UserTab="@UserTab" OnTab="@OnTab" />
+
+    @if (UserTab)
+    {
+        <UserConfigs Configs="@UserGroup.Configs"
+                     SelectedKey="@SelectedKey"
+                     Selected="@Selected"
+                     MultiMode="@MultiMode"
+                     CheckedKeys="@CheckedKeys"
+                     RenamingKey="@RenamingKey"
+                     RenameText="@RenameText"
+                     ConfirmText="@ConfirmText"
+                     OnSelect="@OnSelect"
+                     OnNewConfig="@OnNewConfig"
+                     OnToggleMulti="@OnToggleMulti"
+                     OnToggleChecked="@OnToggleChecked"
+                     OnDeleteChecked="@OnDeleteChecked"
+                     OnConfirmDelete="@OnConfirmDelete"
+                     OnCancelDelete="@OnCancelDelete"
+                     OnToggleCandidate="@OnToggleCandidate"
+                     OnStartRename="@OnStartRename"
+                     OnCommitRename="@OnCommitRename"
+                     OnCancelRename="@OnCancelRename"
+                     OnRenameTextChanged="@OnRenameTextChanged"
+                     OnMessageChanged="@OnMessageChanged" />
+    }
+    else
+    {
+        <ExternalConfigs Groups="@ExternalGroups"
+                         SelectedKey="@SelectedKey"
+                         OnSelect="@OnSelect"
+                         OnToggleGroup="@OnToggleGroup"
+                         OnToggleWorking="@OnToggleWorking" />
+    }
+</div>
+
+@code {
+    [Parameter] public List<Group> Groups { get; set; } = new();
+    [Parameter] public bool UserTab { get; set; }
+    [Parameter] public string? SelectedKey { get; set; }
+    [Parameter] public bool MultiMode { get; set; }
+    [Parameter] public HashSet<string> CheckedKeys { get; set; } = new();
+    [Parameter] public string? RenamingKey { get; set; }
+    [Parameter] public string RenameText { get; set; } = "";
+    [Parameter] public string? ConfirmText { get; set; }
+
+    [Parameter] public EventCallback<bool> OnTab { get; set; }
+    [Parameter] public EventCallback<Config> OnSelect { get; set; }
+    [Parameter] public EventCallback OnNewConfig { get; set; }
+    [Parameter] public EventCallback OnToggleMulti { get; set; }
+    [Parameter] public EventCallback<Config> OnToggleChecked { get; set; }
+    [Parameter] public EventCallback OnDeleteChecked { get; set; }
+    [Parameter] public EventCallback OnConfirmDelete { get; set; }
+    [Parameter] public EventCallback OnCancelDelete { get; set; }
+    [Parameter] public EventCallback<Config> OnToggleCandidate { get; set; }
+    [Parameter] public EventCallback<Config> OnStartRename { get; set; }
+    [Parameter] public EventCallback<Config> OnCommitRename { get; set; }
+    [Parameter] public EventCallback OnCancelRename { get; set; }
+    [Parameter] public EventCallback<string> OnRenameTextChanged { get; set; }
+    [Parameter] public EventCallback<string> OnMessageChanged { get; set; }
+    [Parameter] public EventCallback<Group> OnToggleGroup { get; set; }
+    [Parameter] public EventCallback<Group> OnToggleWorking { get; set; }
+
+    private Group UserGroup => Groups.First(g => !g.External);
+    private IEnumerable<Group> ExternalGroups => Groups.Where(g => g.External);
+    private Config? Selected => Groups.SelectMany(g => g.Configs).FirstOrDefault(c => c.Key == SelectedKey);
+}

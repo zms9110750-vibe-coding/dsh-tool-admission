@@ -1,0 +1,15 @@
+<div class="ta-subtabs">
+    @foreach (var sub in SubGroups)
+    {
+        <button class="ta-chip @(EnabledSubs.Contains(sub) ? "on" : "")"
+                @onclick="() => OnToggleSub.InvokeAsync(sub)">
+            @(EnabledSubs.Contains(sub) ? "☑" : "☐") @sub
+        </button>
+    }
+</div>
+
+@code {
+    [Parameter] public IEnumerable<string> SubGroups { get; set; } = Array.Empty<string>();
+    [Parameter] public HashSet<string> EnabledSubs { get; set; } = new();
+    [Parameter] public EventCallback<string> OnToggleSub { get; set; }
+}

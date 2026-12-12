@@ -1,0 +1,4 @@
+.ta-modebar { display: flex; align-items: center; gap: 6px; min-height: 30px; padding: 3px; border: 1px solid #e3e6ec; border-radius: 7px; background: #f4f6f9; }
+.ta-mode-note { font-size: 12px; color: #6b7280; padding-left: 8px; }
+.ta-mode { flex: 1; height: 24px; padding: 0 10px; border-radius: 5px; border: 1px solid transparent; background: transparent; font: inherit; font-size: 12px; cursor: pointer; }
+.ta-mode.on { background: #3d5afe; color: #fff; }

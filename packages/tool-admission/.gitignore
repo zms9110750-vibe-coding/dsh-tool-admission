@@ -1,0 +1,2 @@
+# 测试编译产物（根 .gitignore 只挡了 packages/*/lib/）
+lib-test/

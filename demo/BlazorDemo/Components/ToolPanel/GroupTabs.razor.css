@@ -1,0 +1,4 @@
+.ta-grouptabs { display: flex; gap: 6px; margin-bottom: 8px; }
+.ta-grouptab { height: 30px; padding: 0 12px; border-radius: 7px; border: 1px solid #e3e6ec; background: #f7f8fa; font: inherit; font-size: 13px; cursor: pointer; }
+.ta-grouptab.on { background: #3d5afe; border-color: #3d5afe; color: #fff; }
+.ta-count { display: inline-block; margin-left: 6px; min-width: 16px; height: 16px; line-height: 16px; text-align: center; border-radius: 8px; background: rgba(255,255,255,.25); font-size: 11px; }

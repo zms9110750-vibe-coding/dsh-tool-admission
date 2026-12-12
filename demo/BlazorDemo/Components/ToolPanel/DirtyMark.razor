@@ -1,0 +1,11 @@
+<button class="ta-mark-box" title="重置这条引用，回到基线"
+        @onclick:stopPropagation="true" @onclick="() => OnReset.InvokeAsync()">
+    <svg class="ta-mark-reset" viewBox="0 0 24 24" width="12" height="12" aria-hidden="true">
+        <path d="M20 12a8 8 0 1 1-2.34-5.66" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" />
+        <path d="M20 4v5h-5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" />
+    </svg>
+</button>
+
+@code {
+    [Parameter] public EventCallback OnReset { get; set; }
+}

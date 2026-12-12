@@ -1,0 +1,55 @@
+@using BlazorDemo.Models
+
+<div class="ta-list">
+    @foreach (var group in Groups)
+    {
+        <GroupBar Group="@group" OnToggleGroup="@OnToggleGroup" OnToggleWorking="@OnToggleWorking" />
+
+        @if (group.Expanded)
+        {
+            @foreach (var bucket in Buckets(group))
+            {
+                var sub = bucket.Key;
+                var key = $"{group.Id}/{sub}";
+                var collapsed = sub is not null && CollapsedSubs.Contains(key);
+
+                @if (sub is not null)
+                {
+                    <div class="ta-subgroup" @onclick="() => ToggleSub(key)">
+                        <span>@(collapsed ? "▸" : "▾") @sub</span>
+                    </div>
+                }
+
+                @if (!collapsed)
+                {
+                    @foreach (var config in bucket)
+                    {
+                        <ConfigRowReadonly Config="@config"
+                                           Selected="@(SelectedKey == config.Key)"
+                                           Nested="@(sub is not null)"
+                                           OnSelect="@OnSelect" />
+                    }
+                }
+            }
+        }
+    }
+</div>
+
+@code {
+    [Parameter] public IEnumerable<Group> Groups { get; set; } = Array.Empty<Group>();
+    [Parameter] public string? SelectedKey { get; set; }
+
+    [Parameter] public EventCallback<Config> OnSelect { get; set; }
+    [Parameter] public EventCallback<Group> OnToggleGroup { get; set; }
+    [Parameter] public EventCallback<Group> OnToggleWorking { get; set; }
+
+    private readonly HashSet<string> CollapsedSubs = new();
+
+    private void ToggleSub(string key)
+    {
+        if (!CollapsedSubs.Remove(key)) CollapsedSubs.Add(key);
+    }
+
+    private static IEnumerable<IGrouping<string?, Config>> Buckets(Group group)
+        => group.Configs.GroupBy(c => c.Name.Contains('/') ? c.Name[..c.Name.IndexOf('/')] : null);
+}

@@ -1,0 +1,14 @@
+.ta-row { display: flex; align-items: center; gap: 8px; min-height: 40px; padding: 0 10px; border: 1px solid #e8ebf1; border-radius: 8px; background: #fff; cursor: pointer; }
+.ta-row.sel { border-color: #3d5afe; background: #f5f8ff; }
+.ta-row.nested { margin-left: 14px; }
+.ta-row.broken { flex-direction: column; align-items: flex-start; padding: 8px 10px; gap: 2px; background: #fff7f7; border-color: #e9b4b4; }
+.ta-row-main { display: flex; align-items: center; gap: 8px; width: 100%; }
+.ta-row-bad { font-size: 11px; color: #c0392b; }
+.ta-icon { border: none; background: transparent; color: #6b7280; cursor: pointer; font-size: 14px; padding: 2px 4px; }
+.ta-name { flex: 1; font-size: 13px; }
+.ta-rename { flex: 1; height: 26px; border: 1px solid #3d5afe; border-radius: 5px; padding: 0 6px; font: inherit; font-size: 13px; }
+.ta-check { width: 16px; height: 16px; pointer-events: none; }
+.ta-switch { width: 32px; height: 18px; border-radius: 9px; background: #d7dbe3; position: relative; cursor: pointer; flex: none; }
+.ta-switch::after { content: ""; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%; background: #fff; }
+.ta-switch.on { background: #3d5afe; }
+.ta-switch.on::after { left: 16px; }

@@ -1,0 +1,146 @@
+@using BlazorDemo.Models
+
+<div class="ta-canvas">
+    @for (var i = 0; i < Lanes().Count; i++)
+    {
+        var lane = Lanes()[i];
+        var hasGap = i < Lanes().Count - 1 && Lanes()[i + 1].Level - lane.Level > 1;
+        var gapBefore = i > 0 && lane.Level - Lanes()[i - 1].Level > 1;
+
+        @if (gapBefore)
+        {
+            <div class="ta-sep" aria-hidden="true"></div>
+        }
+
+        <div class="ta-lane @(hasGap ? "has-gap" : "")">
+            <div class="ta-lane-head">层 @lane.Level</div>
+
+            @foreach (var card in lane.Cards)
+            {
+                <ConfigCard Card="@card"
+                            IsCurrent="@(SelectedConfig?.Key == card.Key)"
+                            IsReferenced="@(SelectedConfig?.Refs.Contains(card.Key) == true)"
+                            IsRefDirty="@(SelectedConfig is not null && !SelectedConfig.IsUserConfig && SelectedConfig.RefOverrides.ContainsKey(card.Key))"
+                            OnClick="@OnCardClick"
+                            OnReset="@OnCardReset" />
+            }
+        </div>
+    }
+
+    <CycleBanner Visible="@(SelectedConfig?.Broken == true)" />
+</div>
+
+@code {
+    [Parameter] public List<Group> Groups { get; set; } = new();
+    [Parameter] public string CurrentGroupId { get; set; } = "";
+    [Parameter] public Config? SelectedConfig { get; set; }
+    [Parameter] public HashSet<string> EnabledSubs { get; set; } = new();
+    [Parameter] public EventCallback<Config> OnCardClick { get; set; }
+    [Parameter] public EventCallback<Config> OnCardReset { get; set; }
+
+    private Group CurrentGroup => Groups.First(g => g.Id == CurrentGroupId);
+
+    private IEnumerable<Config> AllConfigs => Groups.SelectMany(g => g.Configs);
+
+    private List<(int Level, List<Config> Cards)>? _lanes;
+
+    private IEnumerable<Config> VisibleCards()
+    {
+        foreach (var config in CurrentGroup.Configs)
+        {
+            if (SelectedConfig?.Key == config.Key) continue;
+            if (SelectedConfig is not null && ReachesSelected(config, SelectedConfig.Key)) continue;
+
+            var slash = config.Name.IndexOf('/');
+            if (slash < 0)
+            {
+                yield return config;
+                continue;
+            }
+
+            if (EnabledSubs.Contains(config.Name[..slash])) yield return config;
+        }
+    }
+
+    private bool ReachesSelected(Config start, string targetKey)
+    {
+        var seen = new HashSet<string>();
+        var byKey = AllConfigs.ToDictionary(c => c.Key);
+        var queue = new Queue<Config>();
+        queue.Enqueue(start);
+
+        while (queue.Count > 0)
+        {
+            var current = queue.Dequeue();
+            foreach (var reference in current.Refs)
+            {
+                if (reference == targetKey) return true;
+                if (!seen.Add(reference)) continue;
+                if (byKey.TryGetValue(reference, out var next)) queue.Enqueue(next);
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// 全局拓扑层级：跨组引用也参与；层级是配置的静态属性，与筛选无关。
+    /// </summary>
+    private Dictionary<string, int> Levels()
+    {
+        var levels = new Dictionary<string, int>();
+        var visiting = new HashSet<string>();
+        var byKey = AllConfigs.ToDictionary(c => c.Key);
+
+        int Level(Config config)
+        {
+            if (levels.TryGetValue(config.Key, out var known)) return known;
+            if (!visiting.Add(config.Key)) return 0;
+
+            var max = -1;
+            foreach (var reference in config.Refs)
+            {
+                if (byKey.TryGetValue(reference, out var target))
+                {
+                    max = Math.Max(max, Level(target));
+                }
+            }
+
+            visiting.Remove(config.Key);
+            var value = max + 1;
+            levels[config.Key] = value;
+            return value;
+        }
+
+        foreach (var config in AllConfigs) Level(config);
+        return levels;
+    }
+
+    private List<(int Level, List<Config> Cards)> Lanes()
+    {
+        if (_lanes is not null) return _lanes;
+
+        var visible = VisibleCards().ToList();
+        if (visible.Count == 0)
+        {
+            _lanes = new List<(int, List<Config>)>();
+            return _lanes;
+        }
+
+        var levels = Levels();
+        _lanes = visible
+            .GroupBy(c => levels[c.Key])
+            .OrderBy(g => g.Key)
+            .Select(g =>
+            {
+                var cards = g.ToList();
+                cards.Sort((a, b) => string.CompareOrdinal(a.Name, b.Name));
+                return (g.Key, cards);
+            })
+            .ToList();
+
+        return _lanes;
+    }
+
+    protected override void OnParametersSet() => _lanes = null;
+}
