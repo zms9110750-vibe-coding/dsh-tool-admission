@@ -1,6 +1,6 @@
 {
   "name": "dsh-tool-admission",
-  "version": "0.1.0-dev.0",
+  "version": "0.1.0-rc.0",
   "private": true,
   "type": "module",
   "main": "lib/index.js",
@@ -61,3 +61,4 @@
     "zod": "4.6.6"
   }
 }
+
