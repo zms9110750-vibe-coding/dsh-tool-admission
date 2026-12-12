@@ -271,7 +271,7 @@ test('内存实现可重建：同一端口上新建 Repository 能读回已写�
   assert.deepEqual(second.getSessionState('s1'), { g: key })
 })
 
-test('端口契约：全量快照类型覆盖九张表', async () => {
+test('端口契约：全量快照类型覆盖十张表', async () => {
   const persistence: Persistence = new MemoryPersistence()
   const rows: LoadedRows = persistence.load()
   assert.deepEqual(Object.keys(rows).sort(), [
@@ -284,6 +284,7 @@ test('端口契约：全量快照类型覆盖九张表', async () => {
     'groups',
     'refs',
     'sessionStates',
+    'subagentRules',
   ])
   assert.equal(typeof sessionStateKey('s', 'g'), 'string')
 })

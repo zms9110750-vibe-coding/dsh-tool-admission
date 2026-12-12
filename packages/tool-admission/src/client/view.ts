@@ -7,7 +7,7 @@
  */
 
 import type {
-  ConfigView, EdgeState, GroupView, Mode, Snapshot, ToolInfo,
+  ConfigView, EdgeState, GroupView, Mode, Snapshot, SubagentRuleView, ToolInfo,
 } from './protocol.js'
 
 /** 用户组的固定 id（Host 的 `addConfig` 只认它）。 */
@@ -317,4 +317,121 @@ export function switcherEnabled(ui: Snapshot['ui'] | null | undefined): boolean 
  */
 export function switcherVisible(snapshot: Snapshot | null): boolean {
   return switcherEnabled(snapshot?.ui)
+}
+
+// ── 子代理规则 ──────────────────────────────────────────────────────────
+
+/** DSH 的子代理名字规则（与 Host 的 `assertSubagentRuleName` 逐字一致）。 */
+const RULE_NAME_RE = /^[a-z][a-z0-9-]{0,31}$/u
+
+/** 根 agent 的固定名字：子代理不能占用。 */
+export const ROOT_AGENT_NAME = 'lead'
+
+/**
+ * 名字问题码；`null` = 合法。
+ *
+ * 只给码不拼自然语言：文案表在 locales，纯函数里写死中文就没法翻译。
+ * 判定顺序与 Host 一致（先空、再形状、最后保留名），所以同一个名字两边结论相同。
+ */
+export type RuleNameProblem = 'empty' | 'pattern' | 'reserved'
+
+/**
+ * 名字校验，与 Host 同规则：小写字母开头、1-32 位「小写字母 / 数字 / 连字符」，且不是 `lead`。
+ *
+ * Host 的 zod 只挡 1-32 字符，真正的形状与保留名在 handler 里判；面板要即时提示，
+ * 所以这里提前做一遍，**不是**替代 Host 的校验。
+ * @param raw - 用户输入（未 trim，判定按原值）。
+ */
+export function ruleNameProblem(raw: string): RuleNameProblem | null {
+  if (raw === '') return 'empty'
+  if (!RULE_NAME_RE.test(raw)) return 'pattern'
+  if (raw === ROOT_AGENT_NAME) return 'reserved'
+  return null
+}
+
+/**
+ * 在线数归一：负数、NaN、小数都不该漏到界面上；上限取整。
+ * @param value - `SubagentRuleView.online`，可能来自老版本或坏数据。
+ */
+export function onlineCount(value: number): number {
+  if (!Number.isFinite(value) || value <= 0) return 0
+  return Math.floor(value)
+}
+
+/** 规则表的一行：名字、指向的配置（`null` = 未激活）、在线数。 */
+export interface RuleRow {
+  readonly name: string
+  readonly config: string | null
+  readonly online: number
+}
+
+/**
+ * 规则行：按名字升序。
+ *
+ * 用字节序而不是 `localeCompare`，与 Host `list()` 的 `byText` 一致——否则两边
+ * 顺序不同，同一份数据在宿主日志和面板里会对不上。
+ * @param rules - `rules` op 的返回，或写回包里的全量。
+ */
+export function ruleRowsOf(rules: readonly SubagentRuleView[]): RuleRow[] {
+  return rules
+    .map(rule => ({
+      name: rule.name,
+      config: rule.config === null || rule.config.trim() === '' ? null : rule.config,
+      online: onlineCount(rule.online),
+    }))
+    .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
+}
+
+/**
+ * 改完规则要不要提示「已切换」：只有在线的同名子代理才会被重绑。
+ *
+ * 新增取回包里的 `rule.online`（Host 先重绑再算视图），删除取删前那一行的计数。
+ * @param online - 在线数，未知时传 undefined。
+ * @returns 要展示的数字；0 表示不提示。
+ */
+export function switchedCount(online: number | undefined): number {
+  return online === undefined ? 0 : onlineCount(online)
+}
+
+/** 配置下拉的一项；`key` 就是 `addRule.config` 的取值。 */
+export interface RuleConfigOption {
+  readonly key: string
+  readonly group: string
+  readonly name: string
+}
+
+/**
+ * 「未激活」之外的配置选项：**整张快照**的配置，不按组过滤。
+ *
+ * Host 接受任意组里已存在的「组/配置」，面板若偷偷只列 `user` 组，用户就配不出
+ * 外部组规则。按 key 字节序排，`user` 与外部组混排时顺序稳定。
+ * @param configs - 快照里的全量配置。
+ */
+export function ruleConfigOptions(configs: readonly ConfigView[]): RuleConfigOption[] {
+  return configs
+    .map(config => ({ key: config.key, group: config.group, name: config.name }))
+    .sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0))
+}
+
+/**
+ * 规则指向的配置在界面上的显示名：`组显示名/配置名`。
+ *
+ * `config` 为 `null` 时返回 `null`（由组件换成「未激活」文案）；规则指向的配置
+ * 已被删/改名时退回原始 key，让用户还能看到它指向哪儿，而不是显示成空白。
+ * @param config - 规则里的 `config`。
+ * @param configs - 快照里的全量配置。
+ * @param groups - 快照里的组，用来取组显示名。
+ * @param locale - 当前语言。
+ */
+export function ruleConfigLabel(
+  config: string | null,
+  configs: readonly ConfigView[],
+  groups: readonly GroupView[],
+  locale: string,
+): string | null {
+  if (config === null) return null
+  const found = configs.find(item => item.key === config)
+  if (found === undefined) return config
+  const group = groups.find(item => item.id === found.group)
+  return group === undefined ? `${found.group}/${found.name}` : `${groupDisplay(group, locale)}/${found.name}`
 }

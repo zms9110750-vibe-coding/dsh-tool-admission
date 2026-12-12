@@ -14,6 +14,7 @@
 import { z } from 'zod'
 import type { Mode } from '../shared/types.js'
 import { RegistryError } from './registry/errors.js'
+import type { SubagentRuleView } from './subagent/rules.js'
 import type {
   ActiveConfig,
   CandidateView,
@@ -161,10 +162,23 @@ export interface ToolAdmissionApiOptions {
    * 入参是快照请求里的 `session`（可能没有）：钩子据此取该会话的 agent 作用域。
    */
   readonly listTools?: (session?: string) => readonly ToolInfo[]
+  /** 子代理规则服务；缺省时 `rules` / `addRule` / `removeRule` 三个 op 报"服务不可用"。 */
+  readonly rules?: SubagentRulePort
   /** 宿主 UI 策略；缺省按 `{ showSwitcher: true }`（保持既有部署行为不变）。 */
   readonly ui?: UiView
   /** 内部错误留痕；不改变响应内容。 */
   readonly onError?: (error: unknown) => void
+}
+
+/** HTTP 层用到的子代理规则面；实现见 `./subagent/rules.js`。 */
+export interface SubagentRulePort {
+  list(): readonly SubagentRuleView[]
+  upsert(params: {
+    readonly name: string
+    readonly config: string | null
+    readonly note?: string | null
+  }): Promise<SubagentRuleView>
+  remove(name: string): Promise<boolean>
 }
 
 const sessionSchema = z.string().min(1).max(200)
@@ -296,6 +310,30 @@ const setPromptRequest = z.strictObject({
   prompt: z.string().max(20_000),
 })
 
+/** 子代理规则名：DSH 的名字规则（小写、1-32 位、字母开头、字母/数字/连字符）。 */
+const ruleNameSchema = z.string().min(1).max(32)
+
+/** 只读：列出全部子代理规则（含在线数）。 */
+const rulesRequest = z.strictObject({
+  op: z.literal('rules'),
+})
+
+/**
+ * 新增/覆盖一条规则。同名即覆盖（默认语义）。
+ * `config` 必填但可为 `null`（登记但不激活）；`note` 可选。
+ */
+const addRuleRequest = z.strictObject({
+  op: z.literal('addRule'),
+  name: ruleNameSchema,
+  config: z.string().max(400).nullable(),
+  note: z.string().max(2000).nullable().optional(),
+})
+
+const removeRuleRequest = z.strictObject({
+  op: z.literal('removeRule'),
+  name: ruleNameSchema,
+})
+
 const writeRequests = [
   addConfigRequest,
   setListedRequest,
@@ -310,6 +348,8 @@ const writeRequests = [
   setRefRequest,
   setModeRequest,
   setPromptRequest,
+  addRuleRequest,
+  removeRuleRequest,
 ] as const
 
 const requestSchema = z.discriminatedUnion('op', [
@@ -317,13 +357,14 @@ const requestSchema = z.discriminatedUnion('op', [
   pingRequest,
   toolsRequest,
   uiRequest,
+  rulesRequest,
   ...writeRequests,
 ])
 
 type RequestInput = z.infer<typeof requestSchema>
 type WriteInput = Exclude<
   RequestInput,
-  { op: 'snapshot' } | { op: 'ping' } | { op: 'tools' } | { op: 'ui' }
+  { op: 'snapshot' } | { op: 'ping' } | { op: 'tools' } | { op: 'ui' } | { op: 'rules' }
 >
 
 const OP_NAMES: readonly string[] = [
@@ -331,6 +372,7 @@ const OP_NAMES: readonly string[] = [
   'ping',
   'tools',
   'ui',
+  'rules',
   'addConfig',
   'setListed',
   'renameConfig',
@@ -344,6 +386,8 @@ const OP_NAMES: readonly string[] = [
   'setRef',
   'setMode',
   'setPrompt',
+  'addRule',
+  'removeRule',
 ]
 
 /** 与注册表 `RegistryErrorKind` 对齐的状态码；新增 kind 必须在这里显式登记。 */
@@ -471,6 +515,8 @@ export function createToolAdmissionApi(
         case 'tools':
           // `ui` 包在 case 里：它不属于工具目录本身，不塞进 readTools 的返回。
           return ok({ ...readTools(options, parsed.data.session), ui })
+        case 'rules':
+          return readRules(options)
         default:
           return await handleWrite(options, degraded, ui, parsed.data)
       }
@@ -584,6 +630,18 @@ async function handleWrite(
           prompt: request.prompt,
         })
         break
+      case 'addRule': {
+        const rule = await requireRules(options).upsert({
+          name: request.name,
+          config: request.config,
+          ...(request.note === undefined ? {} : { note: request.note }),
+        })
+        return ok({ rule, rules: requireRules(options).list() })
+      }
+      case 'removeRule': {
+        const removed = await requireRules(options).remove(request.name)
+        return ok({ removed, rules: requireRules(options).list() })
+      }
     }
     return ok({ snapshot: buildSnapshot(options, degraded, ui, request.session) })
   } catch (error) {
@@ -598,7 +656,7 @@ async function handleWrite(
 function writeContext(request: WriteInput): { group?: string; name?: string; target?: string } {
   const name = 'name' in request && request.name !== null ? request.name : undefined
   const base: { group?: string; name?: string; target?: string } = {
-    group: request.group,
+    ...('group' in request ? { group: request.group } : {}),
     ...(name === undefined ? {} : { name }),
   }
   switch (request.op) {
@@ -612,6 +670,23 @@ function writeContext(request: WriteInput): { group?: string; name?: string; tar
       return { ...base, target: request.newName }
     default:
       return base
+  }
+}
+
+/** 子代理规则服务缺失时按服务端故障处理（不是用户输入错误）。 */
+function requireRules(options: ToolAdmissionApiOptions): SubagentRulePort {
+  const rules = options.rules
+  if (rules === undefined) throw new Error('子代理规则服务不可用')
+  return rules
+}
+
+/** 只读 `rules` op：规则服务缺失也折成信封错误，不抛。 */
+function readRules(options: ToolAdmissionApiOptions): Response {
+  try {
+    return ok({ rules: requireRules(options).list() })
+  } catch (error) {
+    options.onError?.(error)
+    return fail(500, { code: 'internal', message: '子代理规则服务不可用' })
   }
 }
 

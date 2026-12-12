@@ -9,9 +9,10 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
   canvasCards, globalLevels, lanesOf, levelsFrom, modeVerdict, nextEdge, refsIntoGroup,
-  reaches, resolveEdge, subGroupsOf, subGroupOf, switcherEnabled, switcherVisible, toolGroupsOf,
+  reaches, resolveEdge, ruleConfigLabel, ruleConfigOptions, ruleNameProblem, ruleRowsOf,
+  subGroupsOf, subGroupOf, switchedCount, switcherEnabled, switcherVisible, toolGroupsOf,
 } from '../src/client/view.js'
-import type { ConfigView, Snapshot, ToolInfo } from '../src/client/protocol.js'
+import type { ConfigView, Snapshot, SubagentRuleView, ToolInfo } from '../src/client/protocol.js'
 
 /** 造一条配置；默认是用户组里"什么都没设"的样子。 */
 function config(key: string, refs: readonly string[] = [], edges: ConfigView['edges'] = []): ConfigView {
@@ -273,4 +274,83 @@ test('切换器开关的注册判据：只有显式 false 才关掉', () => {
   assert.equal(switcherEnabled({ showSwitcher: false }), false)
   // 组件的第二道闸与注册判据必须同口径。
   assert.equal(switcherEnabled({ showSwitcher: false }), switcherVisible({ ...snapshotOf([]), ui: { showSwitcher: false } }))
+})
+// ── 子代理规则 ──────────────────────────────────────────────────────────
+
+/** 造一条规则视图；默认是"未激活、无在线"。 */
+function ruleOf(name: string, config: string | null = null, online = 0): SubagentRuleView {
+  return { name, config, note: null, updated_at: '2026-01-01T00:00:00.000Z', online }
+}
+
+test('规则名字校验：与 Host 同规则（小写、字母开头、1-32 位、不能是 lead）', () => {
+  assert.equal(ruleNameProblem(''), 'empty')
+  assert.equal(ruleNameProblem('scout'), null)
+  assert.equal(ruleNameProblem('a'), null)
+  assert.equal(ruleNameProblem('a1-b'), null)
+  assert.equal(ruleNameProblem('reviewer-2'), null)
+  // 31 位尾 + 首字母 = 32：正好到上限。
+  assert.equal(ruleNameProblem(`a${'b'.repeat(31)}`), null)
+  // 33 位超长、大写、数字/连字符开头、下划线/空格都不合法。
+  assert.equal(ruleNameProblem(`a${'b'.repeat(32)}`), 'pattern')
+  assert.equal(ruleNameProblem('Scout'), 'pattern')
+  assert.equal(ruleNameProblem('1scout'), 'pattern')
+  assert.equal(ruleNameProblem('-scout'), 'pattern')
+  assert.equal(ruleNameProblem('sc out'), 'pattern')
+  assert.equal(ruleNameProblem('sc_out'), 'pattern')
+  // 保留名单独一类，提示文案不同。
+  assert.equal(ruleNameProblem('lead'), 'reserved')
+  assert.equal(ruleNameProblem('lead-1'), null)
+})
+
+test('规则行：按名字字节序排，空配置归一成未激活，在线数归一成非负整数', () => {
+  const rows = ruleRowsOf([
+    ruleOf('zeta', 'g/a', 2),
+    ruleOf('a1'),
+    ruleOf('a-1', '   '),
+    ruleOf('middle', 'g/b', 2.9),
+  ])
+  // 字节序：'-'(0x2d) < '1'(0x31)，与 Host 的 byText 一致（localeCompare 会给别的顺序）。
+  assert.deepEqual(rows.map(row => row.name), ['a-1', 'a1', 'middle', 'zeta'])
+  assert.deepEqual(rows.map(row => row.config), [null, null, 'g/b', 'g/a'])
+  assert.deepEqual(rows.map(row => row.online), [0, 0, 2, 2])
+})
+
+test('规则行：坏在线数（负数 / NaN / Infinity）一律归零，不把脏数据画到界面上', () => {
+  const rows = ruleRowsOf([ruleOf('a', null, -3), ruleOf('b', null, Number.NaN), ruleOf('c', null, Number.POSITIVE_INFINITY)])
+  assert.deepEqual(rows.map(row => row.online), [0, 0, 0])
+})
+
+test('规则改名提示：只有在线数 > 0 才提示"已切换"', () => {
+  assert.equal(switchedCount(undefined), 0)
+  assert.equal(switchedCount(0), 0)
+  assert.equal(switchedCount(2), 2)
+  assert.equal(switchedCount(2.7), 2)
+  assert.equal(switchedCount(-1), 0)
+  assert.equal(switchedCount(Number.NaN), 0)
+})
+
+test('配置下拉：列全量配置，不按组过滤（user 与外部组都在）', () => {
+  const options = ruleConfigOptions([
+    config('ext/b'),
+    config('user/z'),
+    config('ext/a'),
+  ])
+  assert.deepEqual(options.map(option => option.key), ['ext/a', 'ext/b', 'user/z'])
+  assert.deepEqual(options.map(option => option.group), ['ext', 'ext', 'user'])
+  assert.deepEqual(options.map(option => option.name), ['a', 'b', 'z'])
+})
+
+test('配置下拉：空配置列表就是空选项（"未激活"由组件补在最前）', () => {
+  assert.deepEqual(ruleConfigOptions([]), [])
+})
+
+test('规则指向的配置显示名：组显示名 + 配置名；未激活为 null；悬空退回原始 key', () => {
+  const snapshot = snapshotOf([config('g/只读')])
+  const groups = snapshot.groups
+  assert.equal(ruleConfigLabel(null, snapshot.configs, groups, 'zh'), null)
+  assert.equal(ruleConfigLabel('g/只读', snapshot.configs, groups, 'zh'), '组/只读')
+  // 组没有中文显示名时退回 id/英文，不显示空。
+  assert.equal(ruleConfigLabel('ext/x', snapshot.configs, groups, 'zh'), 'ext/x')
+  // 指向的配置被删/改名：显示原始 key，而不是空白。
+  assert.equal(ruleConfigLabel('g/不存在', snapshot.configs, groups, 'zh'), 'g/不存在')
 })

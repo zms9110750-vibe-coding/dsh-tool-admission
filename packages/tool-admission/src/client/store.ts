@@ -10,7 +10,8 @@
  */
 
 import type {
-  ApiError, Envelope, PingData, RequestBody, Snapshot, WriteData, WriteRequest,
+  ApiError, Envelope, PingData, RequestBody, RuleWriteData, RuleWriteRequest, RulesData, Snapshot,
+  SubagentRuleView, WriteData, WriteRequest,
 } from './protocol.js'
 import { ENDPOINT_PATH } from './protocol.js'
 
@@ -39,6 +40,13 @@ export interface StoreState {
   /** 正在进行的写（按标签），控件据此禁用。 */
   readonly pending: readonly string[]
   readonly writeError: WriteError | null
+  /**
+   * 子代理规则；`null` = 还没拉过。
+   *
+   * 单独一片，**不放进 `snapshot`**：Host 把规则单列成 `rules` op，快照里没有它们，
+   * 所以轮询换 revision 也带不出规则。面板切到规则标签时显式拉，写完用回包替换。
+   */
+  readonly rules: readonly SubagentRuleView[] | null
 }
 
 const INITIAL: StoreState = {
@@ -49,6 +57,7 @@ const INITIAL: StoreState = {
   revision: -1,
   pending: [],
   writeError: null,
+  rules: null,
 }
 
 /** 传输/服务端错误都折成 `ApiError`；`network` 是客户端独有的码。 */
@@ -189,6 +198,50 @@ export class AdmissionStore {
           link: 'ok',
           revision: data.snapshot.revision,
         })
+        return data
+      } catch (error) {
+        this.publish({ writeError: { tag, error: toApiError(error) } })
+        return null
+      } finally {
+        this.publish({ pending: this.state.pending.filter(item => item !== tag) })
+      }
+    })
+    this.queue = task
+    return task
+  }
+
+  /**
+   * 拉一次子代理规则。
+   *
+   * 规则不在快照里，`ping` 只看 revision 也带不出它们，所以这是**唯一**的读入口：
+   * 面板切到规则标签、点刷新时调用。失败保留上一份，只报链路/错误，不清空列表。
+   */
+  refreshRules = async (): Promise<void> => {
+    if (this.disposed) return
+    try {
+      const data = await this.post<RulesData>({ op: 'rules' })
+      this.publish({ rules: data.rules, link: 'ok' })
+    } catch (error) {
+      this.publish({ link: 'down', error: toApiError(error) })
+    }
+  }
+
+  /**
+   * 规则写：与 {@link write} 共用队列、`pending` 与 `writeError`，但**只替换 rules 切片**。
+   *
+   * 不能复用 {@link write}：规则 op 的回包是 `{ rule, rules }`，没有 `snapshot`，
+   * 而那条路要靠 `data.snapshot.revision` 更新状态。也不带 `session`——Host 的
+   * 规则写请求是 `strictObject`，多一个字段就 400。
+   * @param request - `addRule` 或 `removeRule`。
+   * @param tag - 控件标签，用于禁用与内联错误。
+   */
+  writeRule(request: RuleWriteRequest, tag: string): Promise<RuleWriteData | null> {
+    if (this.state.pending.includes(tag)) return Promise.resolve(null)
+    this.publish({ pending: [...this.state.pending, tag], writeError: null })
+    const task = this.queue.then(async (): Promise<RuleWriteData | null> => {
+      try {
+        const data = await this.post<RuleWriteData>(request)
+        this.publish({ rules: data.rules, link: 'ok' })
         return data
       } catch (error) {
         this.publish({ writeError: { tag, error: toApiError(error) } })

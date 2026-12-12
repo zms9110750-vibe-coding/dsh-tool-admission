@@ -40,6 +40,7 @@ import type {
   ProviderRegistration,
   RegisterGroupParams,
   RegistrarGroupHandle,
+  RegistryContext,
   ResetConfigParams,
   SetActiveParams,
   SetEdgeParams,
@@ -56,6 +57,8 @@ import { isEditingSession } from './edit/marks.js'
 import { installToolAdmissionHttp } from './http.js'
 import type { ToolInfo } from './api.js'
 import { installMcpGroup, mcpServerOf } from './mcp-group.js'
+import { SubagentRules } from './subagent/rules.js'
+import { installListAgentsNotice, registerDelegateTool } from './subagent/tools.js'
 
 /** 服务名。外部 mod 用 `ctx.inject(['toolAdmission'], ...)`，面板经 http-api 走同一份面。 */
 export const SERVICE = 'toolAdmission'
@@ -82,8 +85,17 @@ export const Config = z
     fallbackMessage: z.string().default(DEFAULT_FALLBACK_MESSAGE),
     showSwitcher: z.boolean().default(true),
     databasePath: z.string().optional(),
+    /**
+     * `delegate` 使用的 `ctx.subagents` provider 名。
+     * 只影响本插件自己的派发工具；原生 `subagent` 用的是它自己那行的 provider。
+     */
+    subagentProvider: z.string().min(1).default('spawn'),
   })
-  .default({ fallbackMessage: DEFAULT_FALLBACK_MESSAGE, showSwitcher: true })
+  .default({
+    fallbackMessage: DEFAULT_FALLBACK_MESSAGE,
+    showSwitcher: true,
+    subagentProvider: 'spawn',
+  })
 
 export type PluginConfig = z.infer<typeof Config>
 
@@ -91,6 +103,7 @@ export type PluginConfig = z.infer<typeof Config>
 export const DEFAULT_CONFIG: PluginConfig = {
   fallbackMessage: DEFAULT_FALLBACK_MESSAGE,
   showSwitcher: true,
+  subagentProvider: 'spawn',
 }
 
 /**
@@ -378,8 +391,16 @@ export async function assemble(
     : { active: false }
   let registry: Registry
 
+  // 级联钩子指向子代理规则服务，而规则服务又依赖 registry：用 late binding 打破这个环。
+  // 钩子在注册表的写队列之外被 await，所以规则层内部可以安全地再走 setActive/setSessionExempt。
+  let subagentRulesRef: SubagentRules | undefined
+  const registryContext: RegistryContext = {
+    emit: (event, change) => ctx.emit(event, change),
+    configGone: (config, kind) => subagentRulesRef?.onConfigGone(config, kind) ?? Promise.resolve(),
+  }
+
   try {
-    registry = await Registry.open(repository, ctx)
+    registry = await Registry.open(repository, registryContext)
   } catch (error) {
     warn(ctx, 'registry initialization failed; retrying on in-memory storage', error)
     // 先把坏掉的那份收回去：库可能还开着，重开才不会撞文件锁。
@@ -389,7 +410,7 @@ export async function assemble(
       degradedReason: READY_FAILED,
     })
     try {
-      registry = await Registry.open(memory, ctx)
+      registry = await Registry.open(memory, registryContext)
     } catch (retry) {
       // 防御性兜底：MemoryPersistence 不会失败，这条分支没有用例，也不可能在真机上触发；
       // 留着是为了"连兜底都失败"时明确地什么都不装，而不是抛出一个半装配状态。
@@ -412,6 +433,10 @@ export async function assemble(
   }
 
   try {
+    // 子代理规则层先建出来：HTTP 路由要把同一个实例注入给 `rules`/`addRule`/`removeRule`。
+    // 构造只读内存里的规则表，不挂任何监听，所以放在注册顺序之外也安全。
+    const subagentRules = new SubagentRules(ctx, registry, repository)
+    subagentRulesRef = subagentRules
     // ── 注册顺序 = 卸载的逆序：关库（最后跑）→ 服务 → 配置工具 → 拦截（最先摘）──
     ctx.effect(() => () => closeQuietly(repository), 'tool-admission: close repository')
     ctx.provide(SERVICE, serviceOf(registry, degraded))
@@ -429,6 +454,7 @@ export async function assemble(
           // 所以 UI 开关由这里读配置、经快照告诉面板。
           ui: { showSwitcher: config.showSwitcher },
           listTools: listToolsOf(ctx),
+          rules: subagentRules,
         })
       } catch (error) {
         // 装不上路由只意味着面板读不到快照，不能反过来停掉准入本身。
@@ -437,6 +463,19 @@ export async function assemble(
     }, 'tool-admission: http route')
     // 两个配置工具是全局注册：对所有会话可见，放不放行由工具内部与编辑预设的 guard 决定。
     ctx.effect(() => registerEditTools(ctx, registry), 'tool-admission: edit tools')
+    // 子代理规则层：三条宿主监听（agent/created / subagent/start / agent/disposed）+ 在线索引。
+    // 排在工具注册之前挂好，`delegate` 执行时监听与索引都已就绪。
+    ctx.effect(() => subagentRules.install(), 'tool-admission: subagent rules')
+    // `list_agents` 的结果增强：只追加文本，不改它的 schema，也不碰其它工具。
+    ctx.effect(
+      () => installListAgentsNotice(ctx, subagentRules, () => registry.listConfigs()),
+      'tool-admission: list_agents notice',
+    )
+    // `delegate`：只派发已登记规则的名字。原生 `subagent` 保持原样。
+    ctx.effect(
+      () => registerDelegateTool(ctx, subagentRules, config.subagentProvider ?? 'spawn'),
+      'tool-admission: delegate tool',
+    )
     // 最后装闸：它的 ctx.on / tools.guard 自带 fiber effect，卸载时先于服务被摘掉。
     installInterception(ctx, checkerOf(registry), {
       fallbackMessage: config.fallbackMessage ?? DEFAULT_FALLBACK_MESSAGE,

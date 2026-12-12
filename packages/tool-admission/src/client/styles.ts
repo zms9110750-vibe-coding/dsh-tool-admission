@@ -142,6 +142,38 @@ export const STYLES = `
 
 .ta-empty { padding: 10px; font-size: 12px; color: var(--dsw-alias-label-tertiary); }
 
+/* 子代理规则：一行是"名字 / 指向的配置 / 在线数 / 删除"，顶部是新增表单。 */
+/* 规则行不响应点击，所以不借用 .ta-row 的指针光标。 */
+.ta-row.static { cursor: default; }
+.ta-rule-bar { flex-wrap: wrap; }
+.ta-rule-input {
+  flex: 1; min-width: 90px; height: 30px; border-radius: 7px; padding: 0 8px;
+  border: 1px solid var(--dsw-alias-border-l3); background: var(--dsw-alias-bg-layer-1);
+  color: inherit; font: inherit; font-size: 12px;
+}
+.ta-rule-input:disabled { opacity: .6; }
+.ta-rule-select {
+  max-width: 160px; height: 30px; border-radius: 7px; padding: 0 6px;
+  border: 1px solid var(--dsw-alias-border-l3); background: var(--dsw-alias-bg-layer-1);
+  color: inherit; font: inherit; font-size: 12px;
+}
+.ta-rule-select:disabled { opacity: .6; }
+.ta-rule-target {
+  flex: 1; min-width: 0; font-size: 12px; color: var(--dsw-alias-label-secondary);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.ta-rule-target.idle { color: var(--dsw-alias-label-tertiary); font-style: italic; }
+.ta-rule-online {
+  flex: none; font-size: 11px; padding: 1px 6px; border-radius: 9px;
+  color: var(--dsw-alias-label-tertiary); background: var(--dsw-alias-bg-layer-2);
+}
+.ta-rule-online.on { color: var(--dsw-alias-label-primary-foreground); background: var(--dsw-alias-brand-primary); }
+.ta-rule-notice {
+  flex: none; margin: -2px 0 8px; padding: 6px 10px; border-radius: 7px; font-size: 12px;
+  border: 1px solid var(--dsw-alias-border-l2); background: var(--dsw-alias-bg-layer-2);
+  color: var(--dsw-alias-label-secondary);
+}
+
 /* ── 中栏 ─────────────────────────────────────────────────────────────── */
 .ta-grouptabs { display: flex; gap: 6px; margin-bottom: 8px; flex: none; flex-wrap: wrap; }
 .ta-grouptab {

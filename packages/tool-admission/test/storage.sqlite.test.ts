@@ -442,3 +442,61 @@ test('两个连接写同一个文件：互不报错，重开后两边的行都�
     await reopened.close()
   }
 })
+
+test('真实 SQLite：子代理规则与会话豁免行落库，重开后读回', async (t) => {
+  if (sqliteFailure !== '') {
+    t.skip(SKIP_REASON)
+    return
+  }
+
+  const directory = await tempDir(t)
+  const databasePath = join(directory, 'rules.sqlite')
+
+  const first = await openToolAdmissionStorage({ databasePath })
+  try {
+    assert.equal(first.degraded, false, first.degradedReason)
+    await first.upsertSubagentRule({
+      name: 'scout',
+      config: 'user/只读',
+      note: '只读侦察',
+      updated_at: '2026-01-01T00:00:00.000Z',
+    })
+    await first.setSessionExempt('child-1', 'user', true)
+    // 具体配置与豁免共用同一行：后写的覆盖先写的。
+    await first.setSessionState('child-2', 'user', configKey('user', '只读'))
+  } finally {
+    await first.close()
+  }
+
+  // 介质取证：新表真的建了、行真的在。
+  const raw = await openRaw(databasePath)
+  try {
+    assert.ok(tables(raw).includes('u_tool_admission_subagent_rules'))
+    assert.equal(
+      firstColumn(raw, "SELECT value FROM u_tool_admission_subagent_rules WHERE key = 'scout'") !== undefined,
+      true,
+    )
+  } finally {
+    raw.close()
+  }
+
+  const reopened = await openToolAdmissionStorage({ databasePath })
+  try {
+    assert.deepEqual(
+      reopened.listSubagentRules().map((rule) => [rule.name, rule.config, rule.note]),
+      [['scout', 'user/只读', '只读侦察']],
+    )
+    const states = reopened.listSessionStates()
+    assert.deepEqual(
+      states.map((row) => [row.session, row.config, row.exempt]),
+      [
+        ['child-1', null, true],
+        ['child-2', configKey('user', '只读'), undefined],
+      ],
+    )
+    assert.deepEqual(reopened.getSessionState('child-1'), {}, '豁免行不指向配置')
+    assert.deepEqual(reopened.getSessionState('child-2'), { user: configKey('user', '只读') })
+  } finally {
+    await reopened.close()
+  }
+})

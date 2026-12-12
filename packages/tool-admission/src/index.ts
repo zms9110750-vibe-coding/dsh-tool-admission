@@ -24,6 +24,30 @@ export {
 } from './host/mcp-group.js'
 export type { McpGroupDeps, McpGroupHost, McpToolListing } from './host/mcp-group.js'
 export {
+  SubagentRules,
+  assertSubagentRuleConfig,
+  assertSubagentRuleName,
+} from './host/subagent/rules.js'
+export type {
+  SubagentRuleHost,
+  SubagentRuleRegistry,
+  SubagentRuleView,
+  SubagentsLike,
+  UpsertSubagentRuleParams,
+} from './host/subagent/rules.js'
+export {
+  createDelegateTool,
+  installListAgentsNotice,
+  registerDelegateTool,
+  renderRulesNotice,
+} from './host/subagent/tools.js'
+export type {
+  DelegateRulePort,
+  DelegateSubagents,
+  DelegateToolContext,
+  PostExecuteDecision,
+} from './host/subagent/tools.js'
+export {
   DATABASE_SEGMENTS,
   DEFAULT_CONFIG,
   DEFAULT_FALLBACK_MESSAGE,

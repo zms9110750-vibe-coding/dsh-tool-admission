@@ -78,6 +78,13 @@ export function ToolAdmissionPanel(props: PanelProps): unknown {
     [store],
   )
 
+  // 规则读/写各自一条：规则 op 的回包没有快照，不能走上面那条 `write`。
+  const refreshRules = React.useCallback(() => store.refreshRules(), [store])
+  const writeRule = React.useCallback(
+    (request: Parameters<AdmissionStore['writeRule']>[0], tag: string) => store.writeRule(request, tag),
+    [store],
+  )
+
   const banners: unknown[] = []
 
   if (snapshot !== null && snapshot.degraded.active) {
@@ -135,6 +142,8 @@ export function ToolAdmissionPanel(props: PanelProps): unknown {
         selectedKey: selected?.key ?? null,
         onSelect: setSelectedKey,
         write,
+        refreshRules,
+        writeRule,
         getLocale,
       }),
       React.createElement(MiddlePane, {

@@ -280,7 +280,11 @@ test('apply 返回时装配已经完成：不等 storageDomain，也不再挂任
   assert.ok(fake.record.hook, 'apply 返回后主闸已经挂上')
   assert.ok(fake.record.guard, 'apply 返回后兜底闸已经挂上')
   assert.ok(fake.record.service, 'apply 返回后服务已经开出来')
-  assert.deepEqual(fake.record.tools, ['config_view', 'config_edit'], '两个配置工具由主入口全局注册')
+  assert.deepEqual(
+    fake.record.tools,
+    ['config_view', 'config_edit', 'delegate'],
+    '两个配置工具与 delegate 由主入口全局注册',
+  )
 
   await fake.activate()
   assert.equal(fake.routes.length, 1, 'connection 到货后装 HTTP 路由')
@@ -326,10 +330,19 @@ test('装配顺序与卸载逆序：先摘闸、再撤服务、最后关库', as
 
   await fake.unload()
 
-  // 逆序：摘闸（guard + pre-execute）→ 配置工具 → HTTP 路由 → MCP 组订阅 → 服务 → 关库。
+  // 逆序：摘闸（guard + pre-execute）→ delegate 工具 → list_agents 增强 → 子代理规则监听
+  // → 配置工具 → HTTP 路由 → MCP 组订阅 → 服务 → 关库。
   assert.deepEqual(fake.disposed, [
     'guard',
     'on:tools/pre-execute',
+    'tool-admission: delegate tool',
+    'tool:delegate',
+    'tool-admission: list_agents notice',
+    'on:tools/post-execute',
+    'tool-admission: subagent rules',
+    'on:agent/disposed',
+    'on:subagent/start',
+    'on:agent/created',
     'tool-admission: edit tools',
     'tool:config_edit',
     'tool:config_view',
@@ -651,10 +664,12 @@ test('Config 兜底话术与切换器默认取引擎口径，显式给则覆盖'
   assert.deepEqual(Config.parse({ fallbackMessage: '自定义' }), {
     fallbackMessage: '自定义',
     showSwitcher: true,
+    subagentProvider: 'spawn',
   })
   assert.deepEqual(Config.parse({ showSwitcher: false }), {
     fallbackMessage: DEFAULT_FALLBACK_MESSAGE,
     showSwitcher: false,
+    subagentProvider: 'spawn',
   })
 })
 
@@ -681,13 +696,17 @@ test('Config 的 Standard Schema 入口：空对象、显式覆盖都过校验�
 
   const custom = standardValidate({ fallbackMessage: '自定义' })
   assert.ok(!('issues' in custom), `显式值不该产生 issues：${JSON.stringify(custom)}`)
-  assert.deepEqual(custom, { value: { fallbackMessage: '自定义', showSwitcher: true } })
+  assert.deepEqual(custom, {
+    value: { fallbackMessage: '自定义', showSwitcher: true, subagentProvider: 'spawn' },
+  })
 })
 
 test('Config 的 Standard Schema 入口：显式 showSwitcher=false 生效，另一项仍取默认', () => {
   const off = standardValidate({ showSwitcher: false })
   assert.ok(!('issues' in off), `显式 showSwitcher 不该产生 issues：${JSON.stringify(off)}`)
-  assert.deepEqual(off, { value: { fallbackMessage: DEFAULT_FALLBACK_MESSAGE, showSwitcher: false } })
+  assert.deepEqual(off, {
+    value: { fallbackMessage: DEFAULT_FALLBACK_MESSAGE, showSwitcher: false, subagentProvider: 'spawn' },
+  })
 })
 
 // ── 7. 快照里的 UI 策略 ──────────────────────────────────────────────────

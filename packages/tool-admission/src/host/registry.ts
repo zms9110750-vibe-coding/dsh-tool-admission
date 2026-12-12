@@ -137,6 +137,13 @@ export class Registry {
   private readonly groupStates = new Map<string, string>()
   /** 会话 → 组 → 激活的可读名。 */
   private readonly sessionStates = new Map<string, Map<string, string>>()
+  /**
+   * 整体豁免准入的会话（只可能是子代理会话，`lead` 永远不进来）。
+   *
+   * 与"没有激活配置"是两回事：没有激活配置时会回落到组默认，而豁免是**任何配置都不套**。
+   * 存在 `session_state` 的 `exempt` 行里（`config` 为 null），这里只是它的内存镜像。
+   */
+  private readonly exemptSessions = new Set<string>()
 
   /** 有效配置缓存与求值图缓存；任何写成功后一起作废。 */
   private resolvedCache: Map<string, ResolvedConfig> | undefined
@@ -300,8 +307,10 @@ export class Registry {
   /**
    * 所有有激活配置的组，带 `working` 标记。
    * 会话覆盖优先、没有覆盖回落组默认；不工作的组也返回，由 `evaluate` 自己过滤。
+   * 整体豁免的会话没有任何激活配置（组默认也不套），所以直接返回空数组。
    */
   activeConfigs(session?: string): readonly ActiveConfig[] {
+    if (session !== undefined && this.exemptSessions.has(session)) return []
     const out: ActiveConfig[] = []
     const groups = [...this.groups.values()].sort((a, b) => byText(a.id, b.id))
     for (const group of groups) {
@@ -327,6 +336,8 @@ export class Registry {
    */
   evaluate(session: string | undefined, toolName: string): readonly AdmissionDenial[] {
     const denials: AdmissionDenial[] = []
+    // 整体豁免：不套任何配置，哪怕组默认里还有一条在工作。
+    if (session !== undefined && this.exemptSessions.has(session)) return denials
     const graph = this.graph()
     for (const active of this.activeConfigs(session)) {
       if (!active.working) continue
@@ -459,7 +470,9 @@ export class Registry {
     }
 
     const current = this.sessionStates.get(session)?.get(group) ?? null
-    if (current === value) return
+    const currentlyExempt = this.exemptSessions.has(session)
+    // 豁免是"独立的一层"：即使这一组没有显式选择，显式激活/取消也要能把它清掉。
+    if (current === value && !currentlyExempt) return
     await this.repository.setSessionState(session, group, value === null ? null : storageKeyOf(value))
     if (value === null) {
       const byGroup = this.sessionStates.get(session)
@@ -468,12 +481,49 @@ export class Registry {
     } else {
       this.nested(this.sessionStates, session).set(group, value)
     }
+    if (currentlyExempt) {
+      // 具体配置优先于豁免。同一 (session, user) 的行已被上面的写入覆盖或删除；
+      // 改的是别的组时，豁免行还在，得显式删掉。
+      if (group !== USER_GROUP) await this.repository.setSessionExempt(session, USER_GROUP, false)
+      this.exemptSessions.delete(session)
+    }
     this.changed({
       kind: 'activated',
       group,
       session,
       ...(value === null ? {} : { config: value }),
     })
+  }
+
+  /**
+   * 该会话是否整体豁免准入。豁免会话不套任何配置（组默认也不套）。
+   * `lead` 的会话不会进来：写入方只有子代理规则层，它只绑子会话。
+   */
+  isSessionExempt(session: string): boolean {
+    return this.exemptSessions.has(session)
+  }
+
+  /**
+   * 写/清会话级豁免。与 `setActive(session, null)` 的区别是：后者只是"没选这个组的配置"
+   * （仍会回落组默认），豁免是"这个会话所有组都不套配置"。
+   */
+  async setSessionExempt(session: string, exempt: boolean): Promise<void> {
+    return this.enqueue(() => this.setSessionExemptNow(session, exempt))
+  }
+
+  private async setSessionExemptNow(session: string, exempt: boolean): Promise<void> {
+    if (this.exemptSessions.has(session) === exempt) return
+    await this.repository.setSessionExempt(session, USER_GROUP, exempt)
+    if (exempt) {
+      // 同一 (session, user) 只有一行：豁免行覆盖了该组的配置绑定，内存也要跟着清。
+      const byGroup = this.sessionStates.get(session)
+      byGroup?.delete(USER_GROUP)
+      if (byGroup !== undefined && byGroup.size === 0) this.sessionStates.delete(session)
+      this.exemptSessions.add(session)
+    } else {
+      this.exemptSessions.delete(session)
+    }
+    this.changed({ kind: 'exempt-changed', group: USER_GROUP, session })
   }
 
   async setWorking(params: SetWorkingParams): Promise<void> {
@@ -791,10 +841,12 @@ export class Registry {
    * 重开以库为准，**用同一参数重跑一次即收敛**（写入是覆盖式、删除是幂等）。
    */
   async renameConfig(params: RenameConfigParams): Promise<void> {
-    return this.enqueue(() => this.renameConfigNow(params))
+    const key = await this.enqueue(() => this.renameConfigNow(params))
+    // 钩子在写队列之外 await：它内部可能再走 setActive/setSessionExempt，不能与这次写互等。
+    await this.configGone(key, 'renamed')
   }
 
-  private async renameConfigNow(params: RenameConfigParams): Promise<void> {
+  private async renameConfigNow(params: RenameConfigParams): Promise<string> {
     const { key, record } = this.requireConfig(params.group, params.name)
     if (record.source !== 'user') {
       throw new RegistryError('invalid', `外部配置不能改名：${key}`, {
@@ -805,7 +857,7 @@ export class Registry {
     }
     const newName = normalizeNameOrThrow(params.newName)
     const newKey = readableName(params.group, newName)
-    if (newKey === key) return
+    if (newKey === key) return key
     if (this.configs.has(newKey)) {
       throw new RegistryError('invalid', `配置已存在：${newKey}`, {
         field: 'name',
@@ -871,6 +923,7 @@ export class Registry {
     // 一切落库成功后才让内存与库对齐。
     this.reload()
     this.changed({ kind: 'config-renamed', group: params.group, config: key, target: newKey })
+    return key
   }
 
   /**
@@ -879,10 +932,11 @@ export class Registry {
    * 走完整重载对齐内存，避免在这里复制一份级联逻辑。
    */
   async removeConfig(params: RemoveConfigParams): Promise<void> {
-    return this.enqueue(() => this.removeConfigNow(params))
+    const key = await this.enqueue(() => this.removeConfigNow(params))
+    await this.configGone(key, 'removed')
   }
 
-  private async removeConfigNow(params: RemoveConfigParams): Promise<void> {
+  private async removeConfigNow(params: RemoveConfigParams): Promise<string> {
     const { key, record } = this.requireConfig(params.group, params.name)
     if (record.source !== 'user') {
       throw new RegistryError('invalid', `外部配置不能删除：${key}`, {
@@ -897,6 +951,18 @@ export class Registry {
     this.sourceLocks.delete(key)
     this.reload()
     this.changed({ kind: 'config-removed', group: params.group, config: key })
+    return key
+  }
+
+  /** 删除/改名后的级联钩子；失败只意味着外部数据没清干净，不该反过来否定这次写。 */
+  private async configGone(config: string, kind: 'removed' | 'renamed'): Promise<void> {
+    const hook = this.ctx?.configGone
+    if (hook === undefined) return
+    try {
+      await hook(config, kind)
+    } catch {
+      // 钩子内部自己留痕；注册表这里没有 logger，也不该让写结果回滚。
+    }
   }
 
   /**
@@ -1077,6 +1143,13 @@ export class Registry {
       if (readable !== undefined) this.groupStates.set(row.group, readable)
     }
     for (const row of this.repository.listSessionStates()) {
+      if (row.exempt === true) {
+        // 豁免行不指向配置；同一会话可能还有别的组的普通行，照常读进 sessionStates，
+        // 但豁免在判定时整体短路，读不读都不影响结果。
+        this.exemptSessions.add(row.session)
+        continue
+      }
+      if (row.config === null) continue
       const readable = fromStorageKey(row.config)
       if (readable === undefined) continue
       this.nested(this.sessionStates, row.session).set(row.group, readable)
@@ -1420,6 +1493,7 @@ export class Registry {
     this.dirtyConfigs.clear()
     this.groupStates.clear()
     this.sessionStates.clear()
+    this.exemptSessions.clear()
     this.invalidate()
     this.load()
   }

@@ -38,7 +38,7 @@
 
 1. 建父目录（0700）+ 独占创建库文件（0600，已存在则沿用）；
 2. `journal_mode = WAL`、`synchronous = NORMAL`、`busy_timeout`（开库 1.5 s，常态 5 s）；
-3. 一个事务里建缺表（`u_tool_admission_<表>` 九张 + `admission_meta`）、认领旧库、检查版本；
+3. 一个事务里建缺表（`u_tool_admission_<表>` 十张 + `admission_meta`）、认领旧库、检查版本；
 4. 全量读入内存（Repository 之后只读内存，写才落库）。
 
 **旧库是"认领"不是"迁移"。** 上一版把同一个域落在 `@deepseek-ai/dsh-storage-sqlite` 的 `u_<unit>_<table>` 布局里，本版沿用同一套物理表名与 JSON 行格式：打开旧库只补缺表 + 写自己的版本标记（`admission_meta`），**行一个字节不动**；`PRAGMA user_version` 与旧后端的 `units` 表也不改写，所以回滚到旧版仍能打开同一个文件。
@@ -98,6 +98,8 @@ npm run build:client    # esbuild → lib/client.js
 
 **编辑预设**：新建会话时在预设列表里选「工具准入编辑」（id `tool-admission-config-edit`，order 10）。它只在会话创建时生效，任务中途换不了。
 
+**子代理规则**：host 侧维护一张「子代理名字 → 准入配置」的登记表。登记后用 `delegate(name, prompt)` 派出的同名子代理受那条配置约束；`config: null` 表示登记但不激活。子代理会话默认**整体豁免**（组默认的配置也不套），命中带配置的规则才改成会话级覆盖；`lead` 自己的会话永远不豁免。原生 `subagent` 工具保持原样，但带同名的子代理一样按规则绑定。改/删规则对在线同名子代理立即生效；配置被删除或改名时，指向它的规则自动改成「未激活」并对在线同名子代理重绑。名字用 DSH 的规则（小写、1–32 位、字母开头、字母/数字/连字符，不能是 `lead`）。HTTP：`rules` / `addRule` / `removeRule`。
+
 **数据在哪**：`~/.dsh/tool-admission/admission.db`；设了 `DSH_HOME` 就在 `$DSH_HOME/tool-admission/admission.db`。备份记得连 `-wal` / `-shm` 一起（第 2.1 节）。
 
 ## 5. 概念
@@ -153,6 +155,8 @@ npm run build:client    # esbuild → lib/client.js
 6. **「用户」组的显示名只有中文**——英文界面下仍显示「用户」。
 7. **面板打开不自动选中配置**——右栏停在「未选中配置」，要手动点一条。
 8. **没在真机安装验证**——本文第 2、3、4 节的位置描述与第 9 节的排错现象，等装机后逐条核对。
+9. **`delegate` 只支持本地 subagent provider**——它预占 `childId` 以便在 `agent/created` 里严格绑定，只有 `spawn` / `fork` 这类 `prepareContinuable` 后端接受预占；把 `subagentProvider` 配成 `acp` 这类外部 provider 会报 `reserved child ids require a local backend`。原生 `subagent` 不受这条限制。
+10. **子代理的豁免/绑定行按会话落库**——每个子代理会话在 `session_state` 里一行（豁免行 `config:null`），会话结束时**不清理**，resume 时复用；量级是「每个子代理会话一行」。
 
 ## 8. 开发
 
@@ -209,7 +213,7 @@ npm test              # tsc -p tsconfig.test.json → lib-test/，再 node --tes
 
 **事件**：`tool-admission/changed`，一次成功写发一条；载荷里有 `kind`（`group-registered` / `config-edited` / `activated` / `locked` 等）、`group`、`config`、`session`、`field`、`target`。
 
-**只走 HTTP 的那半**（`/api/tool-admission`，面板用）：`addConfig`、`setListed`、`renameConfig`、`removeConfig`、`clearRefOverride`、`clearEdgeOverride` 这六个只在 HTTP 面上，进程内服务没有对应方法。反过来，`registerGroup`、`registerProvider` 与加锁（`registerGroup` 返回的句柄上的 `lock`）**不暴露在 HTTP 上**。
+**只走 HTTP 的那半**（`/api/tool-admission`，面板用）：`addConfig`、`setListed`、`renameConfig`、`removeConfig`、`clearRefOverride`、`clearEdgeOverride` 这六个只在 HTTP 面上，进程内服务没有对应方法；子代理规则的 `rules` / `addRule` / `removeRule` 同样只在 HTTP 面上。反过来，`registerGroup`、`registerProvider` 与加锁（`registerGroup` 返回的句柄上的 `lock`）**不暴露在 HTTP 上**。
 
 注册组时给 `id` 与多语言 `display`，返回的句柄可以 `addConfig` 和 `lock`；`registerProvider` 用一个同步 `provide()` 提交整组数据，没提到的工具/引用一律算「无关」。
 

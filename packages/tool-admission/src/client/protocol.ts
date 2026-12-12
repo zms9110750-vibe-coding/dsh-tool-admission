@@ -202,6 +202,39 @@ export interface WriteData {
 }
 
 /**
+ * 一条子代理规则的线协议形状（`src/host/subagent/rules.ts` 的 `SubagentRuleView`）。
+ *
+ * 规则**不在** `Snapshot` 里：Host 把它单列成 `rules` op，所以它有自己的读与回包。
+ */
+export interface SubagentRuleView {
+  readonly name: string
+  /** 「组/配置」可读名；`null` = 规则存在但**不激活**。 */
+  readonly config: string | null
+  readonly note: string | null
+  readonly updated_at: string
+  /** 当前在线的同名子会话数；改规则后提示"已切换"用它。 */
+  readonly online: number
+}
+
+/** `rules` 的回包。 */
+export interface RulesData {
+  readonly rules: readonly SubagentRuleView[]
+}
+
+/**
+ * 规则写 op 的回包：**没有 `snapshot`**，只有这一条与全量规则。
+ *
+ * 所以它不能走 {@link WriteData} 那条路（`store.write` 要靠 `snapshot.revision`
+ * 更新状态）；`store.writeRule` 是独立的一条。
+ */
+export interface RuleWriteData extends RulesData {
+  /** `addRule` 独有：刚写入的那一条（`online` 已是重绑后的计数）。 */
+  readonly rule?: SubagentRuleView
+  /** `removeRule` 独有：删之前存不存在。 */
+  readonly removed?: boolean
+}
+
+/**
  * 单独刷一次工具目录。
  *
  * 面板主路径不用它：`snapshot` 已经带 `tools` / `toolsUnavailable` / `toolsScope`。
@@ -217,6 +250,11 @@ export type ReadRequest =
    * 整张快照太重（要算配置、图、工具目录），这个 op 只回 `{ ui }`。
    */
   | { readonly op: 'ui' }
+  /**
+   * 子代理规则列表。规则不在快照里（Host 单列这个 op），所以没有 `session`，
+   * 换 revision 的 ping 也不会带它——要新数据就显式再拉一次。
+   */
+  | { readonly op: 'rules' }
 
 /** 写 op 的公共字段；`session` 只决定"回哪一份快照"。 */
 export interface WriteBase {
@@ -249,6 +287,22 @@ export type WriteRequest =
     }
   | { readonly op: 'setWorking'; readonly session?: string; readonly group: string; readonly working: boolean }
   | { readonly op: 'setActive'; readonly session?: string; readonly group: string; readonly name: string | null }
+  /**
+   * 新增/覆盖一条子代理规则。`config` 必填但可为 `null`（登记但不激活）。
+   *
+   * **不带 `session`**：Host 的规则写请求是 `strictObject`，多一个字段就 400
+   * （和其余写 op 不同，它们都收 `session`）。
+   */
+  | {
+      readonly op: 'addRule'
+      readonly name: string
+      readonly config: string | null
+      readonly note?: string | null
+    }
+  | { readonly op: 'removeRule'; readonly name: string }
+
+/** 规则写 op；回包形状与其余写 op 不同（见 {@link RuleWriteData}）。 */
+export type RuleWriteRequest = Extract<WriteRequest, { readonly op: 'addRule' | 'removeRule' }>
 
 export type RequestBody = ReadRequest | WriteRequest
 
@@ -285,5 +339,6 @@ export function isWrite(request: RequestBody): request is WriteRequest {
     || request.op === 'ping'
     || request.op === 'tools'
     || request.op === 'ui'
+    || request.op === 'rules'
   )
 }

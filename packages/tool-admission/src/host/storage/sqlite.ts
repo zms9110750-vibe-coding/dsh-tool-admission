@@ -228,6 +228,9 @@ export class SqlitePersistence implements Persistence {
       sessionStates: read('session_state', (value) =>
         pick(TOOL_ADMISSION_SCHEMAS.session_state.safeParse(value)),
       ),
+      subagentRules: read('subagent_rules', (value) =>
+        pick(TOOL_ADMISSION_SCHEMAS.subagent_rules.safeParse(value)),
+      ),
     }
 
     if (skipped.length > 0) {

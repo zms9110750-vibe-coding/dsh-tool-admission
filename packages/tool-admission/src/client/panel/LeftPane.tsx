@@ -3,13 +3,22 @@
  *
  * 两个标签是"入口对应归属"，不是"能不能改"：外部配置未锁时同样能选中并改内容。
  * 候选开关、改名、删除、拒绝话术只属于用户配置；「不工作」是组级开关。
+ *
+ * 第三个标签是「子代理规则」：规则不选任何配置，也不进中/右栏，所以它自带
+ * 增删表单与列表；规则数据来自 store 的 `rules` 切片（不在快照里）。
  */
 
 import * as React from 'react'
-import type { ConfigView, Snapshot, WriteData, WriteRequest } from '../protocol'
+import type {
+  ConfigView, RuleWriteData, RuleWriteRequest, Snapshot, WriteData, WriteRequest,
+} from '../protocol'
 import type { StoreState } from '../store'
 import type { T } from '../locales'
-import { isUserGroup, shortName, subGroupOf, USER_GROUP } from '../view'
+import {
+  isUserGroup, ruleConfigLabel, ruleConfigOptions, ruleNameProblem, ruleRowsOf, switchedCount,
+  shortName, subGroupOf, USER_GROUP,
+} from '../view'
+import type { RuleNameProblem, RuleRow } from '../view'
 import { Button, ConfirmBar, IconButton, Switch, errorText } from '../ui'
 
 interface LeftPaneProps {
@@ -19,7 +28,18 @@ interface LeftPaneProps {
   readonly selectedKey: string | null
   readonly onSelect: (key: string) => void
   readonly write: (request: WriteRequest, tag: string) => Promise<WriteData | null>
+  /** 规则读：规则不在快照里，切到规则标签时显式拉一次。 */
+  readonly refreshRules: () => Promise<void>
+  /** 规则写：回包只有 `{ rule, rules }`，与 `write` 不是同一条路。 */
+  readonly writeRule: (request: RuleWriteRequest, tag: string) => Promise<RuleWriteData | null>
   readonly getLocale: () => string
+}
+
+/** 名字问题码 → 文案键；纯函数只给码，翻译在这里。 */
+const NAME_PROBLEM_KEY: Readonly<Record<RuleNameProblem, string>> = {
+  empty: 'left.ruleNameEmpty',
+  pattern: 'left.ruleNamePattern',
+  reserved: 'left.ruleNameReserved',
 }
 
 /** 名字里没有斜杠的配置直接列在组下，有斜杠的按第一段折叠。 */
@@ -57,8 +77,8 @@ function nextConfigName(configs: readonly ConfigView[], pattern: string): string
 }
 
 export function LeftPane(props: LeftPaneProps): unknown {
-  const { t, snapshot, state, selectedKey, onSelect, write, getLocale } = props
-  const [tab, setTab] = React.useState<'user' | 'external'>('user')
+  const { t, snapshot, state, selectedKey, onSelect, write, refreshRules, writeRule, getLocale } = props
+  const [tab, setTab] = React.useState<'user' | 'external' | 'rules'>('user')
   const [multi, setMulti] = React.useState(false)
   const [checked, setChecked] = React.useState<readonly string[]>([])
   const [collapsed, setCollapsed] = React.useState<readonly string[]>([])
@@ -66,13 +86,27 @@ export function LeftPane(props: LeftPaneProps): unknown {
   const [renameText, setRenameText] = React.useState('')
   const [confirm, setConfirm] = React.useState<{ keys: readonly string[]; refs: number } | null>(null)
   const [message, setMessage] = React.useState<string | null>(null)
+  /** 规则表单：名字、配置（空串 = 未激活）、本地校验文案、上次改动的"已切换"计数。 */
+  const [ruleName, setRuleName] = React.useState('')
+  const [ruleConfig, setRuleConfig] = React.useState('')
+  const [ruleError, setRuleError] = React.useState<string | null>(null)
+  const [ruleNotice, setRuleNotice] = React.useState<number | null>(null)
 
   const selected = snapshot.configs.find(config => config.key === selectedKey) ?? null
   React.useEffect(() => { setMessage(null) }, [selectedKey])
 
+  // 规则不在快照里：进入规则标签时拉一次（写完的列表直接取回包）。
+  React.useEffect(() => {
+    if (tab === 'rules') void refreshRules()
+  }, [tab, refreshRules])
+  // 换标签时清掉上一次的"已切换"提示：它只属于刚做完的那次改动。
+  React.useEffect(() => { setRuleNotice(null) }, [tab])
+
   const userConfigs = snapshot.configs.filter(config => isUserGroup(config.group))
   const externalGroups = snapshot.groups.filter(group => !isUserGroup(group.id))
   const busy = state.pending.length > 0
+  const ruleRows = ruleRowsOf(state.rules ?? [])
+  const configOptions = ruleConfigOptions(snapshot.configs)
 
   const toggleCollapsed = (id: string): void => {
     setCollapsed(prev => prev.includes(id) ? prev.filter(item => item !== id) : [...prev, id])
@@ -124,6 +158,32 @@ export function LeftPane(props: LeftPaneProps): unknown {
       return
     }
     await removeKeys(keys)
+  }
+
+  const addRule = async (): Promise<void> => {
+    const name = ruleName.trim()
+    const problem = ruleNameProblem(name)
+    if (problem !== null) {
+      setRuleError(t(NAME_PROBLEM_KEY[problem]))
+      return
+    }
+    setRuleError(null)
+    setRuleNotice(null)
+    const done = await writeRule(
+      { op: 'addRule', name, config: ruleConfig === '' ? null : ruleConfig },
+      'left.rule.add',
+    )
+    if (done === null) return
+    setRuleName('')
+    // 回包里的 rule.online 是 Host 重绑之后的计数：新增/改配置都看它。
+    setRuleNotice(switchedCount(done.rule?.online))
+  }
+
+  const removeRule = async (row: RuleRow): Promise<void> => {
+    setRuleNotice(null)
+    const done = await writeRule({ op: 'removeRule', name: row.name }, 'left.rule.remove')
+    // 删除后规则没了，在线数只能取删前那一行：有在线就说明它们刚被切回不限制。
+    if (done !== null) setRuleNotice(switchedCount(row.online))
   }
 
   const renderRow = (config: ConfigView, kind: 'user' | 'external'): unknown => {
@@ -231,6 +291,11 @@ export function LeftPane(props: LeftPaneProps): unknown {
       className: `ta-tab${tab === 'external' ? ' on' : ''}`,
       onClick: () => setTab('external'),
     }, t('left.externalTab')),
+    React.createElement('button', {
+      type: 'button',
+      className: `ta-tab${tab === 'rules' ? ' on' : ''}`,
+      onClick: () => setTab('rules'),
+    }, t('left.rulesTab')),
   )
 
   const userBody: unknown[] = [
@@ -289,6 +354,26 @@ export function LeftPane(props: LeftPaneProps): unknown {
     )
   }
 
+  const renderRuleRow = (row: RuleRow): unknown => {
+    const label = ruleConfigLabel(row.config, snapshot.configs, snapshot.groups, getLocale())
+    return React.createElement('div', { key: row.name, className: 'ta-row static' },
+      React.createElement('span', { className: 'ta-name', title: row.name }, row.name),
+      React.createElement('span', {
+        className: row.config === null ? 'ta-rule-target idle' : 'ta-rule-target',
+        title: row.config ?? t('left.ruleInactive'),
+      }, label ?? t('left.ruleInactive')),
+      React.createElement('span', {
+        className: row.online > 0 ? 'ta-rule-online on' : 'ta-rule-online',
+      }, row.online > 0 ? t('left.ruleOnline', { n: row.online }) : t('left.ruleIdle')),
+      IconButton({
+        label: t('left.ruleDelete'),
+        disabled: busy,
+        onClick: () => { void removeRule(row) },
+        children: '✕',
+      }),
+    )
+  }
+
   const externalBody: unknown[] = [
     React.createElement('div', { className: 'ta-list', key: 'groups' },
       externalGroups.length === 0
@@ -324,9 +409,56 @@ export function LeftPane(props: LeftPaneProps): unknown {
     ),
   ]
 
+  const rulesBody: unknown[] = [
+    React.createElement('div', { className: 'ta-bar ta-rule-bar', key: 'bar' },
+      React.createElement('input', {
+        className: 'ta-rule-input',
+        value: ruleName,
+        placeholder: t('left.ruleNamePlaceholder'),
+        'aria-label': t('left.ruleName'),
+        disabled: busy,
+        onChange: (event: { target: { value: string } }) => {
+          setRuleName(event.target.value)
+          setRuleError(null)
+        },
+        onKeyDown: (event: { key: string; preventDefault: () => void }) => {
+          if (event.key === 'Enter') { event.preventDefault(); void addRule() }
+        },
+      }),
+      React.createElement('select', {
+        className: 'ta-rule-select',
+        value: ruleConfig,
+        'aria-label': t('left.ruleConfig'),
+        disabled: busy,
+        onChange: (event: { target: { value: string } }) => setRuleConfig(event.target.value),
+      },
+      React.createElement('option', { value: '' }, t('left.ruleInactive')),
+      ...configOptions.map(option => React.createElement('option', { key: option.key, value: option.key },
+        ruleConfigLabel(option.key, snapshot.configs, snapshot.groups, getLocale()))),
+      ),
+      Button({ kind: 'primary', disabled: busy, onClick: () => { void addRule() }, children: t('left.ruleAdd') }),
+      Button({ kind: 'ghost', disabled: busy, onClick: () => { void refreshRules() }, children: t('left.ruleRefresh') }),
+    ),
+    ruleError === null ? null : React.createElement('div', { className: 'ta-error', key: 'local' }, ruleError),
+    state.writeError !== null && state.writeError.tag.startsWith('left.rule.')
+      ? React.createElement('div', { className: 'ta-error', key: 'write' }, errorText(t, state.writeError.error))
+      : null,
+    ruleNotice === null || ruleNotice === 0
+      ? null
+      : React.createElement('div', { className: 'ta-rule-notice', key: 'notice', role: 'status' },
+        t('left.ruleSwitched', { n: ruleNotice })),
+    React.createElement('div', { className: 'ta-list', key: 'list' },
+      state.rules === null
+        ? React.createElement('div', { className: 'ta-empty' }, t('left.ruleLoading'))
+        : ruleRows.length === 0
+          ? React.createElement('div', { className: 'ta-empty' }, t('left.ruleEmpty'))
+          : ruleRows.map(renderRuleRow),
+    ),
+  ]
+
   return React.createElement('div', { className: 'ta-col ta-left' },
     tabs,
-    ...(tab === 'user' ? userBody : externalBody),
+    ...(tab === 'user' ? userBody : tab === 'external' ? externalBody : rulesBody),
   )
 }
 

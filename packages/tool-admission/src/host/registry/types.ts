@@ -19,6 +19,7 @@ export type RegistryChangeKind =
   | 'config-removed'
   | 'locked'
   | 'activated'
+  | 'exempt-changed'
   | 'working-changed'
   | 'config-reset'
   | 'provider-registered'
@@ -57,6 +58,14 @@ export interface RegistryChange {
  */
 export interface RegistryContext {
   emit(event: 'tool-admission/changed', change: RegistryChange): void
+  /**
+   * 一条配置被删除/改名之后的级联钩子（指向它的外部数据要跟着清理）。
+   *
+   * 在写队列**之外**被 await：钩子内部可以安全地再走 `setActive` / `setSessionExempt`
+   * 这类同样入队的写，不会和当前这次删除/改名互相等待。
+   * 钩子失败不会让已经落库的删除/改名失败。
+   */
+  configGone?(config: string, kind: 'removed' | 'renamed'): Promise<void> | void
 }
 
 /** 组的只读视图；`display` 是"语言 → 显示名"，缺语言时由界面回退到 `id`。 */
