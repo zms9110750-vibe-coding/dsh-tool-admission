@@ -20,6 +20,14 @@ export interface DshPresetSpec {
   readonly approval: string
   /** 下拉里显示的名字；缺省时 DSH 回落到 key。 */
   readonly name?: string
+  /**
+   * 权限弹层与触发器上显示的那段说明。
+   *
+   * 这里放配置自己的拒绝话术：issue #5 要的就是「作为内置权限切换时，提供当前的拒绝话术」。
+   * DSH 把它透到 `/permission` 弹层的 detail 与触发器的 title 上，所以用户在下拉里就能
+   * 看到"用了这一项会被怎么拦"，而不是等被拦了才知道。
+   */
+  readonly description?: string
 }
 
 /** 只声明用到的两面：读服务、发通知。 */
@@ -33,7 +41,12 @@ export interface PresetHost {
 
 /** 只声明用到的 registry 一面。 */
 export interface PresetSource {
-  listConfigs(): readonly { readonly key: string; readonly name: string; readonly dshPreset?: DshPresetSpec }[]
+  listConfigs(): readonly {
+    readonly key: string
+    readonly name: string
+    readonly prompt?: string
+    readonly dshPreset?: { readonly sandbox: string; readonly approval: string }
+  }[]
 }
 
 /** DSH 服务实例上真正被读到的字段。 */
@@ -66,7 +79,7 @@ export function mergePresets(
   for (const [key, spec] of registrations) {
     const current = table[key]
     if (current === undefined || current.sandbox !== spec.sandbox || current.approval !== spec.approval
-      || current.name !== spec.name) {
+      || current.name !== spec.name || current.description !== spec.description) {
       table[key] = { ...spec }
       changed = true
     }
@@ -80,7 +93,14 @@ export function registrationsOf(source: PresetSource): Map<string, DshPresetSpec
   const out = new Map<string, DshPresetSpec>()
   for (const config of source.listConfigs()) {
     if (config.dshPreset === undefined) continue
-    out.set(config.key, { sandbox: config.dshPreset.sandbox, approval: config.dshPreset.approval, name: config.name })
+    const description = config.prompt?.trim() ?? ''
+    out.set(config.key, {
+      sandbox: config.dshPreset.sandbox,
+      approval: config.dshPreset.approval,
+      name: config.name,
+      // 没写话术就不给 description：DSH 会用空串渲染一段空白，不如让字段缺失。
+      ...(description === '' ? {} : { description }),
+    })
   }
   return out
 }
@@ -154,24 +174,39 @@ function isChildOf(host: PresetHost, agent: unknown): boolean {
 }
 
 /**
+ * 占用检查的结果。
+ *
+ * `reliable === false` 表示"读不全"（缺服务、读会话权限抛错）。对"删掉就会放宽"的操作，
+ * 读不到必须当成有占用，不能当成没占用——所以这个标志由调用方决定拒绝，而不是在这里折成空数组。
+ */
+export interface OccupantProbe {
+  readonly list: readonly PresetOccupant[]
+  readonly reliable: boolean
+}
+
+/**
  * 正在使用某个权限项的会话。
  *
- * 只认**显式选中**（`current(session)` 正好等于这个 key）的在线会话；离线/归档会话
- * 读不到权限状态，只能由调用方按"删漏了下次启动再清"处理。
+ * 认的是 `current(session)` 正好等于这个 key（DSH 的"当前有效权限项"）。
+ * 离线/归档会话不在 `agents` 里，读不到；出现这种情况时 `reliable` 仍为真，
+ * 由调用方按"在线会话都清了就算清"处理。
  */
-export function occupantsOf(host: PresetHost, key: string): readonly PresetOccupant[] {
+export function occupantsOf(host: PresetHost, key: string): OccupantProbe {
   try {
     const permission = host.get('permissionPresets') as { current?(session: unknown): string } | undefined
     const agents = host.get('agents') as {
       list?(): readonly { session: { id?: string } & Record<string, unknown> }[]
     } | undefined
-    if (permission?.current === undefined || agents?.list === undefined) return []
+    // 缺服务 = 读不到，不是"没有占用"。
+    if (permission?.current === undefined || agents?.list === undefined) return { list: [], reliable: false }
     const out: PresetOccupant[] = []
+    let reliable = true
     for (const agent of agents.list()) {
       try {
         if (permission.current(agent.session) !== key) continue
       } catch {
-        // 单个会话读不到权限（投影没建好、会话刚开始）就当它没占用。
+        // 单个会话读不到权限（投影没建好、会话刚开始）：不知道它有没有占用，按读不全算。
+        reliable = false
         continue
       }
       out.push({
@@ -180,36 +215,42 @@ export function occupantsOf(host: PresetHost, key: string): readonly PresetOccup
         child: isChildOf(host, agent),
       })
     }
-    return out
+    return { list: out, reliable }
   } catch (error) {
     host.logger(LOG_NAME).warn('failed to read preset occupancy', error)
-    return []
+    return { list: [], reliable: false }
   }
 }
 
 /**
  * 兜底：把还在指着这个 key 的会话降成只读。
  *
- * 正常路径走不到这里——根会话占用会被挡在删除之前，子代理又根本不带这个 key。
- * 留着是防"保不齐":只要还有会话指着它，删掉后它们会静默回落到内置项，限制直接消失；
- * 与其放宽，不如先把它按到只读。
- * @returns 被降级的会话数。
+ * 正常路径走不到这里——有占用会被挡在删除之前。留着是防"保不齐"：只要还有会话指着它，
+ * 删掉后它们会静默回落到内置项，限制直接消失；与其放宽，不如先把它按到只读。
+ *
+ * 目标不是一个写死的名字：`read-only` 是**沙箱模式**，不是预设 key（预设 key 由部署的配置
+ * 表决定，中文标签更是只存在于客户端）。所以这里从表里找一个"沙箱为只读"的项来切；
+ * 一个都没有就返回 -1，由调用方拒绝删除，而不是假装降级成功。
+ * @returns ≥0 是降级成功的会话数；`-1` 表示找不到可用的只读项。
  */
-export function demoteOccupants(host: PresetHost, key: string, target = 'read-only'): number {
+export function demoteOccupants(host: PresetHost, key: string): number {
   try {
-    const permission = host.get('permissionPresets') as {
+    const service = host.get('permissionPresets') as {
       current?(session: unknown): string
       set?(session: unknown, name: string): void
+      presets?: Record<string, { sandbox?: string }>
     } | undefined
     const agents = host.get('agents') as {
       list?(): readonly { session: Record<string, unknown> }[]
     } | undefined
-    if (permission?.current === undefined || permission.set === undefined || agents?.list === undefined) return 0
+    if (service?.current === undefined || service.set === undefined || agents?.list === undefined) return -1
+    const target = Object.keys(service.presets ?? {}).find(name => service.presets?.[name]?.sandbox === 'read-only')
+    if (target === undefined) return -1
     let changed = 0
     for (const agent of agents.list()) {
       try {
-        if (permission.current(agent.session) !== key) continue
-        permission.set(agent.session, target)
+        if (service.current(agent.session) !== key) continue
+        service.set(agent.session, target)
         changed += 1
       } catch {
         // 单个会话切不动就跳过；它最多维持原样，不会因此放宽。
@@ -269,17 +310,41 @@ function rootAgentOf(host: PresetHost, agent: unknown): unknown {
 }
 
 /**
+ * 注入层当前能不能用。
+ *
+ * `ready: false` 时插件不能声称"已注册"：DSH 的权限表里没有这一项，而切换器又已经把它过滤掉，
+ * 用户会在两个界面里都找不到它。所以这个状态要透到快照里，让面板决定是继续隐藏还是留着。
+ */
+export interface PresetReadiness {
+  ready: boolean
+  /** 不可用的原因；只用于日志与面板提示。 */
+  reason?: string
+}
+
+/**
  * 装上合并层：等 `permissionPresets` 到货后合并一次，之后每次 `tool-admission/changed` 再合一次。
  *
  * 用 `inject` 而不是 `get` 直接取：插件激活时权限服务未必已经挂上（装配顺序不保证），
  * 一次性 `get` 会静默跳过，表现为"登记了但下拉里没有"。
+ * @param readiness - 可选：把"能不能注入"回报出去，供快照与面板使用。
  */
-export function installDshPresets(host: PresetHost, source: PresetSource): void {
+export function installDshPresets(
+  host: PresetHost,
+  source: PresetSource,
+  readiness?: PresetReadiness,
+): void {
   const installed = new Set<string>()
+  const mark = (ready: boolean, reason?: string): void => {
+    if (readiness === undefined) return
+    readiness.ready = ready
+    if (reason === undefined) delete readiness.reason
+    else readiness.reason = reason
+  }
   host.inject(['permissionPresets'], (scope) => {
     const service = scope.get('permissionPresets') as PresetServiceLike | undefined
     const table = service?.presets
     if (table === undefined || table === null) {
+      mark(false, 'permissionPresets 没有权限表')
       scope.logger(LOG_NAME).warn('permissionPresets has no preset table; registered presets are not injected')
       return
     }
@@ -293,7 +358,9 @@ export function installDshPresets(host: PresetHost, source: PresetSource): void 
             scope.logger(LOG_NAME).warn('failed to notify catalog change', error)
           }
         }
+        mark(true)
       } catch (error) {
+        mark(false, '合并权限表失败')
         scope.logger(LOG_NAME).warn('failed to merge presets into the permission table', error)
       }
     }

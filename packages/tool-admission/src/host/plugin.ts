@@ -58,7 +58,7 @@ import { installToolAdmissionHttp } from './http.js'
 import type { ToolInfo } from './api.js'
 import { installMcpGroup, mcpServerOf } from './mcp-group.js'
 import { demoteOccupants, installDshPresets, occupantsOf, pinnedConfigOf, registeredKeysOf } from './presets.js'
-import type { PresetHost } from './presets.js'
+import type { PresetHost, PresetReadiness } from './presets.js'
 import { SubagentRules } from './subagent/rules.js'
 import { openSubagentStorage, SUBAGENT_DATABASE_SEGMENTS } from './subagent/store.js'
 import type { SubagentStorage } from './subagent/store.js'
@@ -489,8 +489,10 @@ export async function assemble(
     )
     ctx.provide(SERVICE, serviceOf(registry, degraded))
     // 已登记的配置要出现在 DSH 自己的权限下拉里：激活后把它们的 preset 合并进运行中的表。
-    // 拿不到权限服务只 warn，不影响准入本身（见 presets.ts）。
-    installDshPresets(ctx as unknown as PresetHost, registry)
+    // 拿不到权限服务只 warn，不影响准入本身（见 presets.ts）；`presetReadiness` 把这个结果
+    // 透给面板——注入不可用时面板不能继续把配置从插件切换器里藏掉。
+    const presetReadiness: PresetReadiness = { ready: true }
+    installDshPresets(ctx as unknown as PresetHost, registry, presetReadiness)
     // MCP 组：一条外部组 + 一条默认预设，成员随工具表走。排在服务之后、路由之前，
     // 卸载时它先于服务被撤（订阅没了才不会在收尾阶段往注册表里写）。
     // 它内部不抛任何异常；组件建不起来只是少一个组，准入本身照旧。
@@ -501,10 +503,11 @@ export async function assemble(
       try {
         installToolAdmissionHttp(ctx as unknown as Context, registry, {
           degraded,
-          // 撤销登记前先看有没有会话还选着这一项：有就拒绝删除，让用户先去切走。
+          // 撤销/改名/删除前先看有没有会话还选着这一项：有就拒绝，让用户先去切走。
           presetOccupants: (key: string) => occupantsOf(ctx as unknown as PresetHost, key),
           // 兜底：删之前把还指着它的会话按到只读，别让它们静默回落到内置项。
-          presetDemote: (key: string) => { demoteOccupants(ctx as unknown as PresetHost, key) },
+          presetDemote: (key: string) => demoteOccupants(ctx as unknown as PresetHost, key),
+          presetReadiness: () => presetReadiness,
           // 行配置没法下发到浏览器（boot 行只带 inject/external/immediately），
           // 所以 UI 开关由这里读配置、经快照告诉面板。
           ui: { showSwitcher: config.showSwitcher },

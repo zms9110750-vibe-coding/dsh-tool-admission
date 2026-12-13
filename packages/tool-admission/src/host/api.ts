@@ -127,6 +127,13 @@ export interface Snapshot {
   readonly ui: UiView
   /** 坏图视图，键为「组/配置」；没有坏图或未提供 `brokenOf` 时缺省。 */
   readonly broken?: Readonly<Record<string, BrokenView>>
+  /**
+   * 权限项注入层当前能不能用。
+   *
+   * 不可用时面板不能把已登记的配置从插件切换器里藏掉——DSH 那边没有这一项，
+   * 藏了就等于两个入口都没有。缺省视为可用（老宿主行为不变）。
+   */
+  readonly dshPresets?: { readonly ready: boolean; readonly reason?: string }
 }
 
 /** 协议层错误码；`not-found`/`locked`/`invalid`/`storage`/`would-break` 与注册表 `kind` 同名。 */
@@ -178,16 +185,22 @@ export interface ToolAdmissionApiOptions {
    * 某个权限项正在被哪些会话使用；`setDshPreset: null`（撤销登记）时用它挡住删除。
    * 缺省时不做占用检查（保持既有单测/宿主接线可用）。
    */
-  readonly presetOccupants?: (key: string) => readonly {
-    readonly id: string
-    readonly label: string
-    readonly child: boolean
-  }[]
+  readonly presetOccupants?: (key: string) => {
+    readonly list: readonly {
+      readonly id: string
+      readonly label: string
+      readonly child: boolean
+    }[]
+    /** 读不全时必须是 false：调用方据此拒绝删除，而不是当成"没占用"。 */
+    readonly reliable: boolean
+  }
   /**
-   * 删除权限项之前，把仍指着它的会话降级（兜底：正常路径走不到）。
-   * 缺省时不做降级。
+   * 删除权限项之前，把仍指着它的会话降级（兜底）。
+   * 返回 `-1` 表示找不到可用的只读项，此时不允许删除。
    */
-  readonly presetDemote?: (key: string) => void
+  readonly presetDemote?: (key: string) => number
+  /** 注入层能不能用；快照用它决定面板是继续隐藏还是把配置留在切换器里。 */
+  readonly presetReadiness?: () => { readonly ready: boolean; readonly reason?: string }
   /** 内部错误留痕；不改变响应内容。 */
   readonly onError?: (error: unknown) => void
 }
@@ -626,27 +639,21 @@ async function handleWrite(
         await options.registry.setListed({ group: request.group, name: request.name, listed: request.listed })
         break
       case 'setDshPreset': {
-        // 撤销登记 = 从 DSH 权限表里删掉这一项。还有会话选着它时不能删：
-        // 删掉后那些会话会静默回落到内置项，限制直接消失，界面上还看不出来。
-        if (request.preset === null && options.presetOccupants !== undefined) {
-          const key = readableName(request.group, request.name)
-          const occupants = options.presetOccupants(key)
-          if (occupants.length > 0) {
-            // 主会话用着就完全不给关；只有子代理的话，本轮也先挡住（子代理的迁移流程另做）。
-            const mains = occupants.filter(one => !one.child)
-            const names = (mains.length > 0 ? mains : occupants).map(one => one.label).join('、')
-            throw new RegistryError(
-              'in-use',
-              mains.length > 0
-                ? `无法删除：主会话正在使用这个权限项（${names}）。先把它们的权限切走，再回来删除。`
-                : `无法删除：子代理会话正在使用这个权限项（${names}）。先把它们切走，再回来删除。`,
-              { group: request.group, name: request.name },
-            )
+        const key = readableName(request.group, request.name)
+        // 撤销登记 = 从 DSH 权限表里删掉这一项；改已登记的旋钮 = 让在线会话指向一个参数已变的项。
+        // 两者都会让在线会话失去（或改掉）工具边，所以都要先查占用。
+        const registered = isRegisteredPreset(options, key)
+        if (request.preset === null) {
+          assertPresetUnused(options, key, request.group, request.name)
+          // 走到这里说明确实没有占用；仍把还指着它的会话兜底降成只读（防竞态）。
+          if (options.presetDemote !== undefined && options.presetDemote(key) < 0) {
+            throw new RegistryError('in-use', '无法删除：找不到可用的只读权限项，无法兜底降级。', {
+              group: request.group,
+              name: request.name,
+            })
           }
-        }
-        // 走到这里说明没有根会话占用；万一还有别的会话指着它（子代理），先降成只读再删。
-        if (request.preset === null && options.presetDemote !== undefined) {
-          options.presetDemote(readableName(request.group, request.name))
+        } else if (registered) {
+          assertPresetUnused(options, key, request.group, request.name, '无法修改')
         }
         await options.registry.setDshPreset({
           group: request.group,
@@ -655,16 +662,27 @@ async function handleWrite(
         })
         break
       }
-      case 'renameConfig':
+      case 'renameConfig': {
+        // 改名会换 key：DSH 表里旧 key 被删、新 key 另起，在线会话记录的还是旧 key。
+        const key = readableName(request.group, request.name)
+        if (isRegisteredPreset(options, key)) {
+          assertPresetUnused(options, key, request.group, request.name, '无法改名')
+        }
         await options.registry.renameConfig({
           group: request.group,
           name: request.name,
           newName: request.newName,
         })
         break
-      case 'removeConfig':
+      }
+      case 'removeConfig': {
+        const key = readableName(request.group, request.name)
+        if (isRegisteredPreset(options, key)) {
+          assertPresetUnused(options, key, request.group, request.name, '无法删除')
+        }
         await options.registry.removeConfig({ group: request.group, name: request.name })
         break
+      }
       case 'clearRefOverride':
         await options.registry.clearRefOverride({
           group: request.group,
@@ -746,8 +764,54 @@ async function handleWrite(
   }
 }
 
+/**
+ * 该「组/配置」现在有没有登记 DSH 权限项。
+ *
+ * 用 registry 现算，而不是信任请求里的名字：规范化（`\` → `/`）发生在 registry 里，
+ * 直接用原始 name 拼 key 会漏判（改名/删除的保护就形同虚设）。
+ */
+function isRegisteredPreset(options: ToolAdmissionApiOptions, key: string): boolean {
+  try {
+    return options.registry.listConfigs().some(config => config.key === key && config.dshPreset !== undefined)
+  } catch {
+    return false
+  }
+}
+
+/**
+ * 有会话正指着这一项时，拒绝改动它的身份（改名、删除、撤登记、改旋钮）。
+ *
+ * 读不全（`reliable === false`）同样拒绝：这类操作会让在线会话静默失去工具边，
+ * 宁可挡住让人先确认，也不能在"不知道"的情况下放行。
+ */
+function assertPresetUnused(
+  options: ToolAdmissionApiOptions,
+  key: string,
+  group: string,
+  name: string,
+  prefix = '无法删除',
+): void {
+  if (options.presetOccupants === undefined) return
+  const probe = options.presetOccupants(key)
+  if (!probe.reliable) {
+    throw new RegistryError('in-use', `${prefix}：读不到会话的权限状态，无法确认没有人在用这一项。`, { group, name })
+  }
+  if (probe.list.length === 0) return
+  const mains = probe.list.filter(one => !one.child)
+  const names = (mains.length > 0 ? mains : probe.list).map(one => one.label).join('、')
+  throw new RegistryError(
+    'in-use',
+    mains.length > 0
+      ? `${prefix}：主会话正在使用这个权限项（${names}）。先把它们的权限切走，再回来。`
+      : `${prefix}：子代理会话正在使用这个权限项（${names}）。`,
+    { group, name },
+  )
+}
+
 /** 出错时的定位补位；注册表错误自带的字段会覆盖这里。 */
-function writeContext(request: WriteInput): { group?: string; name?: string; target?: string } {
+function writeContext(
+  request: WriteInput,
+): { group?: string; name?: string; target?: string } {
   const name = 'name' in request && request.name !== null ? request.name : undefined
   const base: { group?: string; name?: string; target?: string } = {
     ...('group' in request ? { group: request.group } : {}),
@@ -821,6 +885,7 @@ function buildSnapshot(
     toolsScope: tools.toolsScope,
     ui,
     ...(broken === undefined ? {} : { broken }),
+    ...(options.presetReadiness === undefined ? {} : { dshPresets: options.presetReadiness() }),
   }
 }
 

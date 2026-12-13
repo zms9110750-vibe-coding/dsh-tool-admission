@@ -163,6 +163,13 @@ export interface Snapshot {
    * 也不套），光看 `active` 会把"整体豁免"说成"未启用"。
    */
   readonly exempt?: boolean
+  /**
+   * 权限项注入层当前能不能用。
+   *
+   * `ready: false` 时不要按 `dshPreset` 过滤切换器：DSH 那边没有这一项，藏了就两个入口都没了。
+   * 字段缺省视为可用（老宿主）。
+   */
+  readonly dshPresets?: { readonly ready: boolean; readonly reason?: string }
   /** 键为「组/配置」；没有坏图时缺省。 */
   readonly broken?: Readonly<Record<string, BrokenView>>
   /**

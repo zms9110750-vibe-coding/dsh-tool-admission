@@ -167,9 +167,13 @@ export function SessionSwitcher(props: SwitcherProps): unknown {
 
   const snapshot = state.snapshot
   // 注册给 DSH 的配置在 DSH 自己的权限下拉里，这里不再列：同一个会话的权限只该有一个入口。
+  // 但注入层没起来（DSH 没组合权限服务、合表失败）时不能藏——那边没有、这边也没有，等于凭空消失。
   // 只过滤菜单，不动 Host 的 candidates——左栏的候选开关还要按原值显示。
+  const injected = snapshot?.dshPresets?.ready !== false
   const registered = new Set(
-    (snapshot?.configs ?? []).filter(config => config.dshPreset !== undefined).map(config => config.key),
+    injected
+      ? (snapshot?.configs ?? []).filter(config => config.dshPreset !== undefined).map(config => config.key)
+      : [],
   )
   const candidates = (snapshot?.candidates ?? [])
     .filter(candidate => candidate.group === USER_GROUP)

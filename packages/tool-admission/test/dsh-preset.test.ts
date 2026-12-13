@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mergePresets, registrationsOf } from '../src/host/presets.js'
-import type { DshPresetSpec, PresetSource } from '../src/host/presets.js'
+import { mergePresets, occupantsOf, registrationsOf } from '../src/host/presets.js'
+import type { DshPresetSpec, PresetHost, PresetSource } from '../src/host/presets.js'
 import { dshPresetSchema } from '../src/host/storage/schema.js'
 
 const spec = (sandbox: string, approval: string, name?: string): DshPresetSpec =>
@@ -9,8 +9,16 @@ const spec = (sandbox: string, approval: string, name?: string): DshPresetSpec =
 
 /** 只实现 `listConfigs` 的假注册表。 */
 const source = (
-  rows: readonly { key: string; name: string; dshPreset?: { sandbox: string; approval: string } }[],
+  rows: readonly { key: string; name: string; prompt?: string; dshPreset?: { sandbox: string; approval: string } }[],
 ): PresetSource => ({ listConfigs: () => rows })
+
+/** 最小宿主桩：`get` 按名字给服务，`inject` 不触发。 */
+const host = (services: Record<string, unknown>): PresetHost => ({
+  get: name => services[name],
+  logger: () => ({ warn: () => {} }),
+  on: () => () => {},
+  inject: () => undefined,
+})
 
 test('登记表：只有带 dshPreset 的配置会进表，名字取配置名', () => {
   const got = registrationsOf(source([
@@ -76,4 +84,50 @@ test('预设形状：缺字段、非法值、多余字段都不收', () => {
   assert.equal(dshPresetSchema.safeParse({ sandbox: 'root', approval: 'ask' }).success, false)
   assert.equal(dshPresetSchema.safeParse({ sandbox: 'read-only', approval: 'yes' }).success, false)
   assert.equal(dshPresetSchema.safeParse({ sandbox: 'read-only', approval: 'ask', extra: 1 }).success, false)
+})
+
+test('登记表：拒绝话术进 description，空话术就不给这个字段', () => {
+  const got = registrationsOf(source([
+    { key: 'user/a', name: '甲', prompt: '只允许委托。', dshPreset: { sandbox: 'read-only', approval: 'ask' } },
+    { key: 'user/b', name: '乙', prompt: '   ', dshPreset: { sandbox: 'read-only', approval: 'ask' } },
+  ]))
+  assert.equal(got.get('user/a')?.description, '只允许委托。')
+  assert.equal('description' in (got.get('user/b') ?? {}), false)
+})
+
+test('合并：话术变了也要重写（DSH 用它当权限弹层的说明）', () => {
+  const table: Record<string, DshPresetSpec> = { 'user/a': { ...spec('read-only', 'ask', '甲'), description: '旧' } }
+  const installed = new Set(['user/a'])
+  const next = new Map([['user/a', { ...spec('read-only', 'ask', '甲'), description: '新' }]])
+  assert.equal(mergePresets(table, next, installed), true)
+  assert.equal(table['user/a']?.description, '新')
+})
+
+test('占用：缺权限服务时不是"没人用"，而是读不全', () => {
+  const probe = occupantsOf(host({}), 'user/a')
+  assert.deepEqual(probe.list, [])
+  assert.equal(probe.reliable, false)
+})
+
+test('占用：读单个会话的权限抛错时同样算读不全', () => {
+  const probe = occupantsOf(host({
+    permissionPresets: { current: () => { throw new Error('projection not ready') } },
+    agents: { list: () => [{ session: { id: 's1' } }] },
+  }), 'user/a')
+  assert.equal(probe.list.length, 0)
+  assert.equal(probe.reliable, false)
+})
+
+test('占用：正常读数给出命中的会话与标题', () => {
+  const probe = occupantsOf(host({
+    permissionPresets: { current: (session: { id?: string }) => (session.id === 's1' ? 'user/a' : 'workspace-write') },
+    agents: {
+      list: () => [
+        { session: { id: 's1', header: { title: '调研' } } },
+        { session: { id: 's2' } },
+      ],
+    },
+  }), 'user/a')
+  assert.equal(probe.reliable, true)
+  assert.deepEqual(probe.list.map(one => [one.id, one.label]), [['s1', '调研']])
 })

@@ -482,6 +482,11 @@ export function LeftPane(props: LeftPaneProps): unknown {
       }),
     ),
     React.createElement('div', { className: 'ta-preset-sub', title: config.display }, config.display),
+    // 登记了但注入层没起来：DSH 那边没有这一项，插件切换器也没有藏它。
+    // 卡片里必须说出来，否则用户以为已经生效。
+    registered && snapshot.dshPresets?.ready === false
+      ? React.createElement('div', { className: 'ta-preset-warn' }, t('left.dshPresetUnavailable'))
+      : null,
       React.createElement('label', { className: 'ta-preset-field' },
         React.createElement('span', null, t('left.dshSandbox')),
         React.createElement('select', {

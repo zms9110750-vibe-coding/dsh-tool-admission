@@ -60,6 +60,7 @@ export const zh = {
   'left.dshPresetSave': '保存',
   'left.dshPresetClear': '清除',
   'left.dshPresetCancel': '取消',
+  'left.dshPresetUnavailable': 'DSH 的权限表当前不可用，这一项没有注入；插件切换器里仍然保留它。',
 
   'left.rulesTab': '子代理规则',
   'left.ruleName': '名字',
@@ -162,6 +163,7 @@ export const en: Messages = {
   'left.dshPresetSave': 'Save',
   'left.dshPresetClear': 'Clear',
   'left.dshPresetCancel': 'Cancel',
+  'left.dshPresetUnavailable': 'DSH\u2019s permission table is unavailable, so this item was not injected; it stays in the plugin switcher.',
 
   'left.rulesTab': 'Subagent rules',
   'left.ruleName': 'Name',

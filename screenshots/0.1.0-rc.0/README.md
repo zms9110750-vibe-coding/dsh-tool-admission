@@ -134,6 +134,15 @@
 </details>
 
 <details>
+<summary>14 权限项作为说明携带拒绝话术</summary>
+
+展开 DSH 自己的权限菜单，选中注入项之后，输入框上方的触发器 `title` 就是该配置的拒绝话术：「本会话只能委托子 ai 执行任务。」——issue 正文要求的“作为内置权限切换时提供当前拒绝话术”就落在这里。
+
+![14 权限菜单][s27]
+
+</details>
+
+<details>
 <summary>14 注入结果：出现在 DSH 自己的权限列表里</summary>
 
 这是关键证据。输入框上方「工作区内修改」是 DSH 自己的权限切换；展开后四项：`仅可查看` / `工作区内修改` / `完全权限` / **`只委托子ai`**。最后一项是插件在激活时合并进权限表的，证明「注册给 DSH」这条路通。
@@ -162,3 +171,4 @@ DSH 自带的权限切换在输入框上方。
 [s18]: 18-permission-open.png
 [s19]: 19-card-switch-on.png
 [s20]: 20-card-switch-off.png
+[s27]: 27-permission-menu.png
