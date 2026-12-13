@@ -85,6 +85,46 @@ export function registrationsOf(source: PresetSource): Map<string, DshPresetSpec
   return out
 }
 
+/** 已登记的配置 key 集合；判定热路径每次现算，配置数量是十位级，不值得做缓存失效。 */
+export function registeredKeysOf(source: PresetSource): ReadonlySet<string> {
+  const out = new Set<string>()
+  for (const config of source.listConfigs()) {
+    if (config.dshPreset !== undefined) out.add(config.key)
+  }
+  return out
+}
+
+/**
+ * 「会话当前生效的权限项是哪条配置」——只看**显式选中**的那一项。
+ *
+ * `permissionPresets.current(session)` 的算法是：先看 `permission/preset` 记录还匹不匹配
+ * 当前旋钮，匹配就返回它；否则回落到表里第一个旋钮匹配的项。后半段会撞车——注册的
+ * 「工作区可写 + 询问」和内置的 `workspace-write` 旋钮一模一样，回落时会报内置项。
+ * 所以这里只认它返回的名字正好等于某个已注册配置 key 的情况，其余一律不接管判定。
+ *
+ * 取不到 `session`（会话还没起 agent）、服务没挂、投影没好，都只是"不接管"。
+ */
+export function pinnedConfigOf(
+  host: PresetHost,
+  registered: () => ReadonlySet<string>,
+): (sessionId: string | undefined) => string | undefined {
+  return (sessionId) => {
+    if (sessionId === undefined) return undefined
+    try {
+      const permission = host.get('permissionPresets') as { current?(session: unknown): string } | undefined
+      const agents = host.get('agents') as { get?(id: string): { session: unknown } | undefined } | undefined
+      if (permission?.current === undefined || agents?.get === undefined) return undefined
+      const agent = agents.get(sessionId)
+      if (agent === undefined) return undefined
+      const value = permission.current(agent.session)
+      return registered().has(value) ? value : undefined
+    } catch (error) {
+      host.logger(LOG_NAME).warn('failed to resolve the session permission preset', error)
+      return undefined
+    }
+  }
+}
+
 /**
  * 装上合并层：等 `permissionPresets` 到货后合并一次，之后每次 `tool-admission/changed` 再合一次。
  *

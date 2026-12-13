@@ -57,7 +57,7 @@ import { isEditingSession } from './edit/marks.js'
 import { installToolAdmissionHttp } from './http.js'
 import type { ToolInfo } from './api.js'
 import { installMcpGroup, mcpServerOf } from './mcp-group.js'
-import { installDshPresets } from './presets.js'
+import { installDshPresets, pinnedConfigOf, registeredKeysOf } from './presets.js'
 import type { PresetHost } from './presets.js'
 import { SubagentRules } from './subagent/rules.js'
 import { openSubagentStorage, SUBAGENT_DATABASE_SEGMENTS } from './subagent/store.js'
@@ -527,7 +527,10 @@ export async function assemble(
       'tool-admission: delegate tool',
     )
     // 最后装闸：它的 ctx.on / tools.guard 自带 fiber effect，卸载时先于服务被摘掉。
-    installInterception(ctx, checkerOf(registry), {
+    installInterception(ctx, checkerOf(registry, {
+      // 会话的 DSH 权限项若正好是某条已注册配置，判定就按那条配置走（权限项是互斥的）。
+      pinnedConfig: pinnedConfigOf(ctx as unknown as PresetHost, () => registeredKeysOf(registry)),
+    }), {
       fallbackMessage: config.fallbackMessage ?? DEFAULT_FALLBACK_MESSAGE,
     })
   } catch (error) {
@@ -555,12 +558,23 @@ export async function assemble(
  */
 export function checkerOf(
   registry: Registry,
-  options: { readonly isEditingSession?: (sessionId: string | undefined) => boolean } = {},
+  options: {
+    readonly isEditingSession?: (sessionId: string | undefined) => boolean
+    /**
+     * 会话当前生效的 DSH 权限项，若它对应一条已注册的配置就返回它的 key。
+     *
+     * 有这个钩子时它**接管**判定：权限项是互斥的，选中某个注册配置就意味着会话按它算，
+     * 不再走「各组各激活一条」的责任链。返回 undefined 表示不接管（原逻辑照旧）。
+     */
+    readonly pinnedConfig?: (sessionId: string | undefined) => string | undefined
+  } = {},
 ): AdmissionChecker {
   const editing = options.isEditingSession ?? isEditingSession
   // `AdmissionDenial` 与 `MessagePart` 形状相同（`{ config, message? }`），这里是纯搬运。
   const partsOf = (input: AdmissionInput): MessagePart[] => {
     if (EDIT_EXEMPT_TOOLS.has(input.tool) && editing(input.sessionId)) return []
+    const pinned = options.pinnedConfig?.(input.sessionId)
+    if (pinned !== undefined) return [...registry.evaluatePinned(pinned, input.tool)]
     return [...registry.evaluate(input.sessionId, input.tool)]
   }
   return {

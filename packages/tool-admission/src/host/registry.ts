@@ -364,6 +364,32 @@ export class Registry {
   }
 
   /**
+   * 只按**指定配置**判定一次，不看各组的激活状态。
+   *
+   * 给「会话的 DSH 权限项就是这条配置」那条路用：权限项互斥，选中它就不再走组责任链。
+   * 未知配置返回空数组（不表态），坏图/坏行同样只是不表态。
+   */
+  evaluatePinned(config: string, toolName: string): readonly AdmissionDenial[] {
+    const denials: AdmissionDenial[] = []
+    if (!this.configs.has(config)) return denials
+    try {
+      const graph = this.graph()
+      const result = evaluateGraph(config, graph, toolName)
+      if (result.kind !== 'denied') return denials
+      const resolved = this.resolve(config)
+      const prompt = resolved?.prompt ?? ''
+      denials.push(
+        prompt.trim() === ''
+          ? { config }
+          : { config, message: prompt },
+      )
+    } catch {
+      // 单条配置判定失败只让它不表态，不能因此放行整条链。
+    }
+    return denials
+  }
+
+  /**
    * 某个配置当前的图坏不坏（含脏、锁后按锁算）。
    * 判定直接复用 `brokenState`：与 `evaluate`、`assertGraphIntact` 是同一份代码，
    * HTTP 快照不该自己再算一遍。未知/非法标识返回 `{ broken: false }`，不抛。

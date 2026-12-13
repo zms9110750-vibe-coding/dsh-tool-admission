@@ -166,7 +166,14 @@ export function SessionSwitcher(props: SwitcherProps): unknown {
   if (!visible) return null
 
   const snapshot = state.snapshot
-  const candidates = (snapshot?.candidates ?? []).filter(candidate => candidate.group === USER_GROUP)
+  // 注册给 DSH 的配置在 DSH 自己的权限下拉里，这里不再列：同一个会话的权限只该有一个入口。
+  // 只过滤菜单，不动 Host 的 candidates——左栏的候选开关还要按原值显示。
+  const registered = new Set(
+    (snapshot?.configs ?? []).filter(config => config.dshPreset !== undefined).map(config => config.key),
+  )
+  const candidates = (snapshot?.candidates ?? [])
+    .filter(candidate => candidate.group === USER_GROUP)
+    .filter(candidate => !registered.has(`${candidate.group}/${candidate.name}`))
   const activeKey = snapshot?.active.find(item => item.group === USER_GROUP)?.config.key ?? null
   const active = candidates.find(candidate => `${candidate.group}/${candidate.name}` === activeKey) ?? null
   // 豁免会话里"没有生效配置"不是"未启用"：它根本没套任何配置（组默认也不套）。
