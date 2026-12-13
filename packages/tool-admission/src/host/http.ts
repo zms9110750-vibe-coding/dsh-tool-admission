@@ -58,7 +58,11 @@ export interface InstallToolAdmissionHttpOptions {
   /** 宿主 UI 策略；缺省按 `{ showSwitcher: true }`。 */
   readonly ui?: UiView
   /** 某个权限项正在被哪些会话使用；撤销登记前用它挡住删除。 */
-  readonly presetOccupants?: (key: string) => readonly string[]
+  readonly presetOccupants?: (key: string) => readonly {
+    readonly id: string
+    readonly label: string
+    readonly child: boolean
+  }[]
 }
 
 /**

@@ -178,7 +178,11 @@ export interface ToolAdmissionApiOptions {
    * 某个权限项正在被哪些会话使用；`setDshPreset: null`（撤销登记）时用它挡住删除。
    * 缺省时不做占用检查（保持既有单测/宿主接线可用）。
    */
-  readonly presetOccupants?: (key: string) => readonly string[]
+  readonly presetOccupants?: (key: string) => readonly {
+    readonly id: string
+    readonly label: string
+    readonly child: boolean
+  }[]
   /** 内部错误留痕；不改变响应内容。 */
   readonly onError?: (error: unknown) => void
 }
@@ -623,9 +627,14 @@ async function handleWrite(
           const key = readableName(request.group, request.name)
           const occupants = options.presetOccupants(key)
           if (occupants.length > 0) {
+            // 主会话用着就完全不给关；只有子代理的话，本轮也先挡住（子代理的迁移流程另做）。
+            const mains = occupants.filter(one => !one.child)
+            const names = (mains.length > 0 ? mains : occupants).map(one => one.label).join('、')
             throw new RegistryError(
               'in-use',
-              `无法删除：${occupants.length} 个会话正在使用这个权限项（${occupants.slice(0, 5).join('、')}${occupants.length > 5 ? ' 等' : ''}）。先把这些会话的权限切走，再回来删除。`,
+              mains.length > 0
+                ? `无法删除：主会话正在使用这个权限项（${names}）。先把它们的权限切走，再回来删除。`
+                : `无法删除：子代理会话正在使用这个权限项（${names}）。先把它们切走，再回来删除。`,
               { group: request.group, name: request.name },
             )
           }

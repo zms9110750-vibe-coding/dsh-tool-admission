@@ -94,18 +94,49 @@ export function registeredKeysOf(source: PresetSource): ReadonlySet<string> {
   return out
 }
 
+/** 一个正在使用某权限项的会话。 */
+export interface PresetOccupant {
+  readonly id: string
+  /** 给人看的名字：会话标题，取不到时退化成短 id。 */
+  readonly label: string
+  /** 是否是子代理会话。 */
+  readonly child: boolean
+}
+
+/** 会话对象上可能挂标题的位置；取不到就退化成短 id。 */
+function labelOf(agent: { session: Record<string, unknown> }): string {
+  const session = agent.session as { id?: unknown; title?: unknown; header?: { title?: unknown } }
+  const raw = typeof session.title === 'string' ? session.title : session.header?.title
+  if (typeof raw === 'string' && raw.trim() !== '') return raw.trim()
+  const id = typeof session.id === 'string' ? session.id : ''
+  return id === '' ? '(未知会话)' : `${id.slice(0, 8)}…`
+}
+
+/** 子代理会话：`subagents.rootOf(agent)` 返回的不是它自己。取不到服务时按主会话算。 */
+function isChildOf(host: PresetHost, agent: unknown): boolean {
+  try {
+    const subagents = host.get('subagents') as { rootOf?(caller: unknown): unknown } | undefined
+    if (subagents?.rootOf === undefined) return false
+    return subagents.rootOf(agent) !== agent
+  } catch {
+    return false
+  }
+}
+
 /**
  * 正在使用某个权限项的会话。
  *
  * 只认**显式选中**（`current(session)` 正好等于这个 key）的在线会话；离线/归档会话
  * 读不到权限状态，只能由调用方按"删漏了下次启动再清"处理。
  */
-export function occupantsOf(host: PresetHost, key: string): readonly string[] {
+export function occupantsOf(host: PresetHost, key: string): readonly PresetOccupant[] {
   try {
     const permission = host.get('permissionPresets') as { current?(session: unknown): string } | undefined
-    const agents = host.get('agents') as { list?(): readonly { session: { id?: string } & Record<string, unknown> }[] } | undefined
+    const agents = host.get('agents') as {
+      list?(): readonly { session: { id?: string } & Record<string, unknown> }[]
+    } | undefined
     if (permission?.current === undefined || agents?.list === undefined) return []
-    const out: string[] = []
+    const out: PresetOccupant[] = []
     for (const agent of agents.list()) {
       try {
         if (permission.current(agent.session) !== key) continue
@@ -113,7 +144,11 @@ export function occupantsOf(host: PresetHost, key: string): readonly string[] {
         // 单个会话读不到权限（投影没建好、会话刚开始）就当它没占用。
         continue
       }
-      out.push(agent.session.id ?? '(未知会话)')
+      out.push({
+        id: agent.session.id ?? '(未知会话)',
+        label: labelOf(agent),
+        child: isChildOf(host, agent),
+      })
     }
     return out
   } catch (error) {
@@ -144,12 +179,26 @@ export function pinnedConfigOf(
       if (permission?.current === undefined || agents?.get === undefined) return undefined
       const agent = agents.get(sessionId)
       if (agent === undefined) return undefined
-      const value = permission.current(agent.session)
+      // 子代理会话不会带着父会话的 preset key（DSH 只继承 auto / danger-full-access 那两种），
+      // 所以这里沿子代理树的根去读：父会话选了注册项，它的子代理同样按那条配置判。
+      const root = rootAgentOf(host, agent)
+      const value = permission.current(root.session)
       return registered().has(value) ? value : undefined
     } catch (error) {
       host.logger(LOG_NAME).warn('failed to resolve the session permission preset', error)
       return undefined
     }
+  }
+}
+
+/** 子代理树的根；取不到 `subagents` 服务时就是它自己。 */
+function rootAgentOf(host: PresetHost, agent: unknown): { session: unknown } {
+  try {
+    const subagents = host.get('subagents') as { rootOf?(caller: unknown): { session: unknown } | undefined } | undefined
+    const root = subagents?.rootOf?.(agent)
+    return root ?? (agent as { session: unknown })
+  } catch {
+    return agent as { session: unknown }
   }
 }
 
