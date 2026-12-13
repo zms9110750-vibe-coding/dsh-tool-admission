@@ -209,10 +209,11 @@ export function pinnedConfigOf(
       if (permission?.current === undefined || agents?.get === undefined) return undefined
       const agent = agents.get(sessionId)
       if (agent === undefined) return undefined
-      // 子代理会话不会带着父会话的 preset key（DSH 只继承 auto / danger-full-access 那两种），
-      // 所以这里沿子代理树的根去读：父会话选了注册项，它的子代理同样按那条配置判。
-      const root = rootAgentOf(host, agent)
-      const value = permission.current(root.session)
+      // 子代理不在这条路上：它们的准入由插件自己的「子代理规则」按名字绑定
+      //（`subagent/rules.ts` 写进 session_state），跟父会话选了哪个 DSH 权限项无关。
+      // 这里接管只会把规则覆盖掉，所以只对根会话说一句。
+      if (rootAgentOf(host, agent) !== agent) return undefined
+      const value = permission.current(agent.session)
       return registered().has(value) ? value : undefined
     } catch (error) {
       host.logger(LOG_NAME).warn('failed to resolve the session permission preset', error)
@@ -222,13 +223,12 @@ export function pinnedConfigOf(
 }
 
 /** 子代理树的根；取不到 `subagents` 服务时就是它自己。 */
-function rootAgentOf(host: PresetHost, agent: unknown): { session: unknown } {
+function rootAgentOf(host: PresetHost, agent: unknown): unknown {
   try {
-    const subagents = host.get('subagents') as { rootOf?(caller: unknown): { session: unknown } | undefined } | undefined
-    const root = subagents?.rootOf?.(agent)
-    return root ?? (agent as { session: unknown })
+    const subagents = host.get('subagents') as { rootOf?(caller: unknown): unknown } | undefined
+    return subagents?.rootOf?.(agent) ?? agent
   } catch {
-    return agent as { session: unknown }
+    return agent
   }
 }
 
