@@ -1,0 +1,120 @@
+/**
+ * 把「注册给 DSH」的配置合并进运行中的权限预设表。
+ *
+ * 为什么是值合并而不是写配置：DSH 的 preset 表是**配置态**产物（`@deepseek-ai/dsh-permission-presets`
+ * 在构造时把 config.presets 搬成实例字段），服务本身没有"运行时加一项"的公开入口。插件能做的
+ * 只有两件事之一：改写 profile 的 `cordis.patch.yml`（要重载、且会踩到别人写的条目），
+ * 或者直接改运行中的那张表。这里选后者：
+ *
+ * - 不落盘：重启后由插件重新合并，profile 文件一个字节不动；
+ * - 只加/删自己登记过的 key（`installed` 里记着），别人的条目原样不动，`defaultPreset` 不碰；
+ * - 表的字段是 TS 的 private，但运行时就是普通对象，`catalog()` / `optionOf()` 每次现读它，
+ *   所以合并完立刻对 API 可见；客户端靠 `permission-presets/catalog-changed` 重读。
+ *
+ * 失败一律吞掉并 warn：拿不到服务只意味着权限项没进去，准入本身照常工作。
+ */
+
+/** 预设表里的一项；字段与 DSH 的 `PresetSpec` 对齐。 */
+export interface DshPresetSpec {
+  readonly sandbox: string
+  readonly approval: string
+  /** 下拉里显示的名字；缺省时 DSH 回落到 key。 */
+  readonly name?: string
+}
+
+/** 只声明用到的两面：读服务、发通知。 */
+export interface PresetHost {
+  get(name: string): unknown
+  emit?(...args: unknown[]): unknown
+  logger(name: string): { warn(message: string, ...args: unknown[]): void }
+  on(...args: any[]): () => void
+  inject(deps: readonly string[], callback: (scope: PresetHost) => unknown): unknown
+}
+
+/** 只声明用到的 registry 一面。 */
+export interface PresetSource {
+  listConfigs(): readonly { readonly key: string; readonly name: string; readonly dshPreset?: DshPresetSpec }[]
+}
+
+/** DSH 服务实例上真正被读到的字段。 */
+interface PresetServiceLike {
+  presets?: Record<string, DshPresetSpec>
+}
+
+const LOG_NAME = 'tool-admission:presets'
+
+/**
+ * 把当前登记的配置合并进表里，并把不再登记的 key 撤掉。
+ *
+ * 幂等：同一批登记跑两遍，第二次不改任何值、也不发通知。
+ * @returns 这次有没有真的改动表（决定要不要发 catalog 变更）。
+ */
+export function mergePresets(
+  table: Record<string, DshPresetSpec>,
+  registrations: ReadonlyMap<string, DshPresetSpec>,
+  installed: Set<string>,
+): boolean {
+  let changed = false
+  for (const key of [...installed]) {
+    if (registrations.has(key)) continue
+    if (key in table) {
+      delete table[key]
+      changed = true
+    }
+    installed.delete(key)
+  }
+  for (const [key, spec] of registrations) {
+    const current = table[key]
+    if (current === undefined || current.sandbox !== spec.sandbox || current.approval !== spec.approval
+      || current.name !== spec.name) {
+      table[key] = { ...spec }
+      changed = true
+    }
+    installed.add(key)
+  }
+  return changed
+}
+
+/** 从 registry 里摊出「key → preset」；没有登记的配置不出现。 */
+export function registrationsOf(source: PresetSource): Map<string, DshPresetSpec> {
+  const out = new Map<string, DshPresetSpec>()
+  for (const config of source.listConfigs()) {
+    if (config.dshPreset === undefined) continue
+    out.set(config.key, { sandbox: config.dshPreset.sandbox, approval: config.dshPreset.approval, name: config.name })
+  }
+  return out
+}
+
+/**
+ * 装上合并层：等 `permissionPresets` 到货后合并一次，之后每次 `tool-admission/changed` 再合一次。
+ *
+ * 用 `inject` 而不是 `get` 直接取：插件激活时权限服务未必已经挂上（装配顺序不保证），
+ * 一次性 `get` 会静默跳过，表现为"登记了但下拉里没有"。
+ */
+export function installDshPresets(host: PresetHost, source: PresetSource): void {
+  const installed = new Set<string>()
+  host.inject(['permissionPresets'], (scope) => {
+    const service = scope.get('permissionPresets') as PresetServiceLike | undefined
+    const table = service?.presets
+    if (table === undefined || table === null) {
+      scope.logger(LOG_NAME).warn('permissionPresets has no preset table; registered presets are not injected')
+      return
+    }
+    const sync = (): void => {
+      try {
+        if (mergePresets(table, registrationsOf(source), installed)) {
+          // 服务内部也是用同名事件通知客户端的；发不出去只影响下拉的即时刷新。
+          try {
+            (scope as unknown as { emit?: (...args: unknown[]) => unknown }).emit?.('permission-presets/catalog-changed')
+          } catch (error) {
+            scope.logger(LOG_NAME).warn('failed to notify catalog change', error)
+          }
+        }
+      } catch (error) {
+        scope.logger(LOG_NAME).warn('failed to merge presets into the permission table', error)
+      }
+    }
+    sync()
+    scope.on('tool-admission/changed', sync)
+  })
+}

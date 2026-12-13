@@ -13,6 +13,7 @@
 
 import { z } from 'zod'
 import type { Mode } from '../shared/types.js'
+import { dshPresetSchema } from './storage/schema.js'
 import { RegistryError } from './registry/errors.js'
 import type { SubagentRuleView } from './subagent/rules.js'
 import type {
@@ -252,6 +253,19 @@ const setListedRequest = z.strictObject({
   listed: z.boolean(),
 })
 
+/**
+ * 登记/清除这条配置的 DSH 权限项。
+ *
+ * `preset: null` 就是清除（键名沿用面板的 `preset`，不叫 `dshPreset`：写请求里的
+ * 字段描述的是"要设成什么值"，不是配置行上的字段名）。非法取值由 `dshPresetSchema`
+ * 就地折成 `invalid-request`，不需要 handler 再判一遍。
+ */
+const setDshPresetRequest = z.strictObject({
+  op: z.literal('setDshPreset'),
+  ...writeBase,
+  preset: dshPresetSchema.nullable(),
+})
+
 const renameConfigRequest = z.strictObject({
   op: z.literal('renameConfig'),
   ...writeBase,
@@ -356,6 +370,7 @@ const setRulesRequest = z.strictObject({
 const writeRequests = [
   addConfigRequest,
   setListedRequest,
+  setDshPresetRequest,
   renameConfigRequest,
   removeConfigRequest,
   clearRefOverrideRequest,
@@ -395,6 +410,7 @@ const OP_NAMES: readonly string[] = [
   'rules',
   'addConfig',
   'setListed',
+  'setDshPreset',
   'renameConfig',
   'removeConfig',
   'clearRefOverride',
@@ -591,6 +607,13 @@ async function handleWrite(
       }
       case 'setListed':
         await options.registry.setListed({ group: request.group, name: request.name, listed: request.listed })
+        break
+      case 'setDshPreset':
+        await options.registry.setDshPreset({
+          group: request.group,
+          name: request.name,
+          preset: request.preset,
+        })
         break
       case 'renameConfig':
         await options.registry.renameConfig({

@@ -10,7 +10,8 @@
 
 import * as React from 'react'
 import type {
-  ConfigView, RuleWriteData, RuleWriteRequest, Snapshot, WriteData, WriteRequest,
+  ApprovalPolicy, ConfigView, RuleWriteData, RuleWriteRequest, SandboxMode, Snapshot, WriteData,
+  WriteRequest,
 } from '../protocol'
 import type { StoreState } from '../store'
 import type { T } from '../locales'
@@ -40,6 +41,30 @@ const NAME_PROBLEM_KEY: Readonly<Record<RuleNameProblem, string>> = {
   empty: 'left.ruleNameEmpty',
   pattern: 'left.ruleNamePattern',
   reserved: 'left.ruleNameReserved',
+}
+
+/**
+ * 「更多」的折角箭头：一条折线，收起时朝右、展开时用 CSS 转 90° 朝下。
+ *
+ * 用内联 SVG 而不是 `›` / `⌄` 字符：字符的粗细、基线、视觉重量都跟着字体走，
+ * 换一个系统就变样；这里线宽和尺寸自己定，缩放后也是一个样子。
+ */
+function ChevronIcon(props: { readonly open: boolean }): unknown {
+  return React.createElement('svg', {
+    className: props.open ? 'ta-more-glyph open' : 'ta-more-glyph',
+    viewBox: '0 0 16 16',
+    width: 16,
+    height: 16,
+    'aria-hidden': true,
+    focusable: false,
+  }, React.createElement('path', {
+    d: 'M6 3.5 L10.5 8 L6 12.5',
+    fill: 'none',
+    stroke: 'currentColor',
+    strokeWidth: 1.8,
+    strokeLinecap: 'round',
+    strokeLinejoin: 'round',
+  }))
 }
 
 /** 名字里没有斜杠的配置直接列在组下，有斜杠的按第一段折叠。 */
@@ -91,6 +116,13 @@ export function LeftPane(props: LeftPaneProps): unknown {
   const [ruleConfig, setRuleConfig] = React.useState('')
   const [ruleError, setRuleError] = React.useState<string | null>(null)
   const [ruleNotice, setRuleNotice] = React.useState<number | null>(null)
+  /**
+   * 正在展开权限项卡片的配置键；null = 都收着。
+   * 只存一个键就保证「同一时刻只展开一个」——不需要额外的互斥逻辑。
+   */
+  const [presetKey, setPresetKey] = React.useState<string | null>(null)
+  const [presetSandbox, setPresetSandbox] = React.useState<SandboxMode>('workspace-write')
+  const [presetApproval, setPresetApproval] = React.useState<ApprovalPolicy>('ask')
 
   const selected = snapshot.configs.find(config => config.key === selectedKey) ?? null
   React.useEffect(() => { setMessage(null) }, [selectedKey])
@@ -99,8 +131,11 @@ export function LeftPane(props: LeftPaneProps): unknown {
   React.useEffect(() => {
     if (tab === 'rules') void refreshRules()
   }, [tab, refreshRules])
-  // 换标签时清掉上一次的"已切换"提示：它只属于刚做完的那次改动。
-  React.useEffect(() => { setRuleNotice(null) }, [tab])
+  // 换标签时清掉上一次的"已切换"提示与权限项卡片：它们只属于刚离开的那个标签。
+  React.useEffect(() => {
+    setRuleNotice(null)
+    setPresetKey(null)
+  }, [tab])
 
   const userConfigs = snapshot.configs.filter(config => isUserGroup(config.group))
   const externalGroups = snapshot.groups.filter(group => !isUserGroup(group.id))
@@ -115,6 +150,44 @@ export function LeftPane(props: LeftPaneProps): unknown {
   const startRename = (config: ConfigView): void => {
     setRenaming(config.key)
     setRenameText(config.name)
+  }
+
+  /**
+   * 展开/收起某条配置的权限项卡片，并把草稿填成它当前登记的值。
+   *
+   * 卡片是行内的一块，插在这条配置和它下面一条之间，所以这里不需要算任何坐标；
+   * 同一个按钮再点一次就是收起，「›」在展开时朝下（`⌄`）。
+   */
+  const togglePreset = (config: ConfigView, event: { stopPropagation?: () => void }): void => {
+    event.stopPropagation?.()
+    if (presetKey === config.key) {
+      setPresetKey(null)
+      return
+    }
+    setPresetSandbox(config.dshPreset?.sandbox ?? 'workspace-write')
+    setPresetApproval(config.dshPreset?.approval ?? 'ask')
+    setPresetKey(config.key)
+  }
+
+  const savePreset = async (config: ConfigView): Promise<void> => {
+    const done = await write({
+      op: 'setDshPreset',
+      group: config.group,
+      name: config.name,
+      preset: { sandbox: presetSandbox, approval: presetApproval },
+    }, 'left.dshPreset')
+    // 失败时浮层保持展开：错误就显示在浮层里，关了用户看不到为什么没成。
+    if (done !== null) setPresetKey(null)
+  }
+
+  const clearPreset = async (config: ConfigView): Promise<void> => {
+    const done = await write({
+      op: 'setDshPreset',
+      group: config.group,
+      name: config.name,
+      preset: null,
+    }, 'left.dshPreset')
+    if (done !== null) setPresetKey(null)
   }
 
   const commitRename = async (config: ConfigView): Promise<void> => {
@@ -240,9 +313,22 @@ export function LeftPane(props: LeftPaneProps): unknown {
         disabled: config.locked,
         onChange: listed => { void write({ op: 'setListed', group: config.group, name: config.name, listed }, 'left.listed') },
       }))
+      // 候选开关右边的「›」：这条配置登记给 DSH 的入口。展开时朝下（`⌄`）。
+      // 外壳 span 只提供"已登记"的高亮；按钮还是 .ta-icon，行宽只多一个图标位。
+      parts.push(React.createElement('span', {
+        key: 'preset',
+        className: config.dshPreset === undefined ? 'ta-more' : 'ta-more on',
+      }, IconButton({
+        label: config.dshPreset === undefined ? t('left.dshPreset') : t('left.dshPresetRegistered'),
+        disabled: config.locked,
+        onClick: (event: { stopPropagation?: () => void }) => {
+          togglePreset(config, event)
+        },
+        children: ChevronIcon({ open: presetKey === config.key }),
+      })))
     }
 
-    return React.createElement('div', {
+    const row = React.createElement('div', {
       key: config.key,
       className: rowClass,
       role: 'button',
@@ -256,11 +342,25 @@ export function LeftPane(props: LeftPaneProps): unknown {
       : React.createElement('span', { className: 'ta-row-bad' },
         broken.reason === 'cycle' ? t('middle.cycle') : t('middle.conflict')),
     )
+
+    // 展开的卡片由 renderTree 紧跟在行后面插入，所以这里只返回行本身。
+    return row
   }
 
+  /**
+   * 把一条配置连同它展开后的权限项卡片一起压进节点列表。
+   *
+   * 卡片排在「这条配置」和「它下面一条」之间，所以只能在树这一层插——
+   * `renderRow` 一次只产出一行，插不进去。
+   */
   const renderTree = (configs: readonly ConfigView[], kind: 'user' | 'external', ownerId: string): unknown[] => {
     const tree = groupBySubGroup(configs)
-    const nodes: unknown[] = tree.plain.map(config => renderRow(config, kind))
+    const nodes: unknown[] = []
+    const pushConfig = (config: ConfigView): void => {
+      nodes.push(renderRow(config, kind))
+      if (presetKey === config.key) nodes.push(renderPresetCard(config))
+    }
+    for (const config of tree.plain) pushConfig(config)
     for (const group of tree.groups) {
       const id = `${ownerId}#${group.name}`
       const open = !collapsed.includes(id)
@@ -275,7 +375,7 @@ export function LeftPane(props: LeftPaneProps): unknown {
       React.createElement('span', { className: 'ta-group-name' }, group.name),
       React.createElement('span', { className: 'ta-group-sub' }, String(group.configs.length)),
       ))
-      if (open) nodes.push(...group.configs.map(config => renderRow(config, kind)))
+      if (open) for (const config of group.configs) pushConfig(config)
     }
     return nodes
   }
@@ -351,6 +451,78 @@ export function LeftPane(props: LeftPaneProps): unknown {
       state.writeError?.tag === 'left.prompt'
         ? React.createElement('div', { className: 'ta-error' }, errorText(t, state.writeError.error))
         : null,
+    )
+  }
+
+  /**
+   * 权限项卡片：两个下拉 + 保存/清除/取消。
+   *
+   * 它是行内的一块，插在「这条配置」和「它下面一条」之间（见 `renderRow`），
+   * 不 portal、不定位，所以跟着列表一起滚动，也不会盖住别的行。
+   * 内容只有沙箱模式与审批策略——DSH 的权限项就是这两项。
+   */
+  function renderPresetCard(config: ConfigView): unknown {
+    const disabled = busy || config.locked
+    return React.createElement('div', {
+      key: `${config.key}#preset`,
+      className: 'ta-preset-card',
+      role: 'group',
+      'aria-label': t('left.dshPresetTitle'),
+    },
+    React.createElement('div', { className: 'ta-preset-title' }, t('left.dshPresetTitle')),
+    React.createElement('div', { className: 'ta-preset-sub', title: config.display }, config.display),
+      React.createElement('label', { className: 'ta-preset-field' },
+        React.createElement('span', null, t('left.dshSandbox')),
+        React.createElement('select', {
+          className: 'ta-preset-select',
+          value: presetSandbox,
+          disabled,
+          onChange: (event: { target: { value: string } }) => {
+            setPresetSandbox(event.target.value as SandboxMode)
+          },
+        },
+        React.createElement('option', { value: 'read-only' }, t('left.dshSandboxReadOnly')),
+        React.createElement('option', { value: 'workspace-write' }, t('left.dshSandboxWorkspace')),
+        React.createElement('option', { value: 'danger-full-access' }, t('left.dshSandboxFull')),
+        ),
+      ),
+      React.createElement('label', { className: 'ta-preset-field' },
+        React.createElement('span', null, t('left.dshApproval')),
+        React.createElement('select', {
+          className: 'ta-preset-select',
+          value: presetApproval,
+          disabled,
+          onChange: (event: { target: { value: string } }) => {
+            setPresetApproval(event.target.value as ApprovalPolicy)
+          },
+        },
+        React.createElement('option', { value: 'ask' }, t('left.dshApprovalAsk')),
+        React.createElement('option', { value: 'never' }, t('left.dshApprovalNever')),
+        ),
+      ),
+      state.writeError?.tag === 'left.dshPreset'
+        ? React.createElement('div', { className: 'ta-error' }, errorText(t, state.writeError.error))
+        : null,
+      React.createElement('div', { className: 'ta-preset-actions' },
+        Button({
+          kind: 'primary',
+          disabled,
+          onClick: () => { void savePreset(config) },
+          children: t('left.dshPresetSave'),
+        }),
+        // 没登记过就没什么可清；禁用比"点了没反应"更少歧义。
+        Button({
+          kind: 'ghost',
+          disabled: busy || config.dshPreset === undefined,
+          onClick: () => { void clearPreset(config) },
+          children: t('left.dshPresetClear'),
+        }),
+        Button({
+          kind: 'ghost',
+          onClick: () => setPresetKey(null),
+          children: t('left.dshPresetCancel'),
+        }),
+      ),
     )
   }
 

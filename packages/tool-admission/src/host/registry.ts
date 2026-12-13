@@ -22,9 +22,10 @@
  * 面板的三态循环因此对基线边退化成两态（第三次点击落回基线值），这是接受的观感。
  */
 
-import type { ConfigNode, EdgeState, Mode } from '../shared/types.js'
+import type { ConfigNode, DshPreset, EdgeState, Mode } from '../shared/types.js'
 import { evaluate as evaluateGraph, resolveScope as resolveScopeGraph } from '../shared/graph.js'
 import type { ToolAdmissionRepository } from './storage.js'
+import { dshPresetSchema } from './storage/schema.js'
 import type { ConfigRecord, DirtyConfigRecord, GroupRecord } from './storage/schema.js'
 import type { ProviderDraft } from './registry/provider.js'
 import { validateProviderPayload } from './registry/provider.js'
@@ -70,6 +71,7 @@ import type {
   RenameConfigParams,
   ResetConfigParams,
   SetActiveParams,
+  SetDshPresetParams,
   SetEdgeParams,
   SetListedParams,
   SetModeParams,
@@ -257,6 +259,9 @@ export class Registry {
         prompt: resolved.prompt,
         dirty: this.dirtyState({ group: record.group, config: record.name }),
         source: this.normalizeSource(record.source),
+        // 键缺失才是"没注册"：写成 `dshPreset: undefined` 会让线协议上多一个 null/undefined，
+        // 面板就得同时判 `=== undefined` 和 `=== null` 两种"没有"。
+        ...(record.dshPreset === undefined ? {} : { dshPreset: record.dshPreset }),
       })
     }
 
@@ -859,6 +864,74 @@ export class Registry {
       config: key,
       field: 'listed',
     })
+  }
+
+  /**
+   * 登记/清除这条配置对应的 DSH 权限项。`preset: null` 是清除。
+   *
+   * 只写 `configs` 这一行（与 `setListed` / `setMode` 同一条路），因为它是配置自己的属性，
+   * 不是外部配置那种"覆盖层"语义。清除时**删掉键**而不是写 `null`：行里的"没有"用键缺失表达，
+   * 这样落库的 JSON 与旧行逐字同形，将来反序列化不用分两种情况。
+   *
+   * 不更新 `dirty_configs`、不动图缓存：这个字段不参与准入判定（这一片只做存取）。
+   * 仍然发一条 `config-edited`，让面板照常按 revision 重拉。
+   */
+  async setDshPreset(params: SetDshPresetParams): Promise<void> {
+    return this.enqueue(() => this.setDshPresetNow(params))
+  }
+
+  private async setDshPresetNow(params: SetDshPresetParams): Promise<void> {
+    const { key, record } = this.requireConfig(params.group, params.name)
+    if (record.source !== 'user') {
+      throw new RegistryError('invalid', `外部配置不能登记 DSH 权限项：${key}`, {
+        field: 'dshPreset',
+        group: params.group,
+        name: record.name,
+      })
+    }
+
+    const next: ConfigRecord = { ...record }
+    if (params.preset === null) {
+      if (record.dshPreset === undefined) return
+      delete next.dshPreset
+    } else {
+      const preset = this.normalizeDshPreset(params.preset, key)
+      const current = record.dshPreset
+      if (
+        current !== undefined
+        && current.sandbox === preset.sandbox
+        && current.approval === preset.approval
+      ) {
+        return
+      }
+      next.dshPreset = preset
+    }
+
+    await this.repository.putConfig(next)
+    this.configs.set(key, next)
+    this.changed({
+      kind: 'config-edited',
+      group: params.group,
+      config: key,
+      field: 'dshPreset',
+    })
+  }
+
+  /**
+   * 运行时复查权限项取值。
+   * 类型只在编译期；HTTP 请求体与将来的外部调用都可能是 JS，`kind:'invalid'` 才能让
+   * HTTP 层回 400 而不是 500，所以不做成 `schema.parse`（那会被 `enqueue` 折成 `storage`）。
+   */
+  private normalizeDshPreset(preset: DshPreset, key: string): DshPreset {
+    const parsed = dshPresetSchema.safeParse(preset)
+    if (!parsed.success) {
+      const issue = parsed.error.issues[0]
+      throw new RegistryError('invalid', `权限项取值非法：${issue?.message ?? '形状不对'}`, {
+        field: issue === undefined ? 'dshPreset' : `dshPreset.${issue.path.map(String).join('.')}`,
+        target: key,
+      })
+    }
+    return parsed.data
   }
 
   /**

@@ -57,6 +57,8 @@ import { isEditingSession } from './edit/marks.js'
 import { installToolAdmissionHttp } from './http.js'
 import type { ToolInfo } from './api.js'
 import { installMcpGroup, mcpServerOf } from './mcp-group.js'
+import { installDshPresets } from './presets.js'
+import type { PresetHost } from './presets.js'
 import { SubagentRules } from './subagent/rules.js'
 import { openSubagentStorage, SUBAGENT_DATABASE_SEGMENTS } from './subagent/store.js'
 import type { SubagentStorage } from './subagent/store.js'
@@ -486,6 +488,9 @@ export async function assemble(
       'tool-admission: close subagent store',
     )
     ctx.provide(SERVICE, serviceOf(registry, degraded))
+    // 已登记的配置要出现在 DSH 自己的权限下拉里：激活后把它们的 preset 合并进运行中的表。
+    // 拿不到权限服务只 warn，不影响准入本身（见 presets.ts）。
+    installDshPresets(ctx as unknown as PresetHost, registry)
     // MCP 组：一条外部组 + 一条默认预设，成员随工具表走。排在服务之后、路由之前，
     // 卸载时它先于服务被撤（订阅没了才不会在收尾阶段往注册表里写）。
     // 它内部不抛任何异常；组件建不起来只是少一个组，准入本身照旧。
