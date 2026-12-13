@@ -153,6 +153,8 @@ export const STYLES = `
   font: inherit; font-size: 12px;
 }
 .ta-preset-card * { box-sizing: border-box; }
+/* 标题行：左边标题、右边「注册」开关。 */
+.ta-preset-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .ta-preset-title { font-size: 12px; font-weight: 600; }
 .ta-preset-sub {
   font-size: 11px; color: var(--dsw-alias-label-tertiary);

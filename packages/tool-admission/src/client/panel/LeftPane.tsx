@@ -169,25 +169,26 @@ export function LeftPane(props: LeftPaneProps): unknown {
     setPresetKey(config.key)
   }
 
-  const savePreset = async (config: ConfigView): Promise<void> => {
+  const savePreset = async (config: ConfigView, close = true): Promise<void> => {
     const done = await write({
       op: 'setDshPreset',
       group: config.group,
       name: config.name,
       preset: { sandbox: presetSandbox, approval: presetApproval },
     }, 'left.dshPreset')
-    // 失败时浮层保持展开：错误就显示在浮层里，关了用户看不到为什么没成。
-    if (done !== null) setPresetKey(null)
+    // 失败时卡片保持展开：错误就显示在卡片里，关了用户看不到为什么没成。
+    // 开关触发的保存也不关：卡片关掉的话，开关的状态变化就看不见了。
+    if (done !== null && close) setPresetKey(null)
   }
 
-  const clearPreset = async (config: ConfigView): Promise<void> => {
+  const clearPreset = async (config: ConfigView, close = true): Promise<void> => {
     const done = await write({
       op: 'setDshPreset',
       group: config.group,
       name: config.name,
       preset: null,
     }, 'left.dshPreset')
-    if (done !== null) setPresetKey(null)
+    if (done !== null && close) setPresetKey(null)
   }
 
   const commitRename = async (config: ConfigView): Promise<void> => {
@@ -455,13 +456,15 @@ export function LeftPane(props: LeftPaneProps): unknown {
   }
 
   /**
-   * 权限项卡片：两个下拉 + 保存/清除/取消。
+   * 权限项卡片：标题行右边一个开关 + 两个下拉 + 保存/取消。
    *
    * 它是行内的一块，插在「这条配置」和「它下面一条」之间（见 `renderRow`），
    * 不 portal、不定位，所以跟着列表一起滚动，也不会盖住别的行。
-   * 内容只有沙箱模式与审批策略——DSH 的权限项就是这两项。
+   * 开关就是「注册没注册」本身：打开按当前两个下拉写进去，关掉就撤掉这条登记，
+   * 所以不再单设「清除」按钮。没注册时下拉是灰的，免得选了却没地方生效。
    */
   function renderPresetCard(config: ConfigView): unknown {
+    const registered = config.dshPreset !== undefined
     const disabled = busy || config.locked
     return React.createElement('div', {
       key: `${config.key}#preset`,
@@ -469,14 +472,22 @@ export function LeftPane(props: LeftPaneProps): unknown {
       role: 'group',
       'aria-label': t('left.dshPresetTitle'),
     },
-    React.createElement('div', { className: 'ta-preset-title' }, t('left.dshPresetTitle')),
+    React.createElement('div', { className: 'ta-preset-head' },
+      React.createElement('span', { className: 'ta-preset-title' }, t('left.dshPresetTitle')),
+      Switch({
+        checked: registered,
+        label: t('left.dshPresetRegistered'),
+        disabled,
+        onChange: on => { void (on ? savePreset(config, false) : clearPreset(config, false)) },
+      }),
+    ),
     React.createElement('div', { className: 'ta-preset-sub', title: config.display }, config.display),
       React.createElement('label', { className: 'ta-preset-field' },
         React.createElement('span', null, t('left.dshSandbox')),
         React.createElement('select', {
           className: 'ta-preset-select',
           value: presetSandbox,
-          disabled,
+          disabled: disabled || !registered,
           onChange: (event: { target: { value: string } }) => {
             setPresetSandbox(event.target.value as SandboxMode)
           },
@@ -491,7 +502,7 @@ export function LeftPane(props: LeftPaneProps): unknown {
         React.createElement('select', {
           className: 'ta-preset-select',
           value: presetApproval,
-          disabled,
+          disabled: disabled || !registered,
           onChange: (event: { target: { value: string } }) => {
             setPresetApproval(event.target.value as ApprovalPolicy)
           },
@@ -506,16 +517,10 @@ export function LeftPane(props: LeftPaneProps): unknown {
       React.createElement('div', { className: 'ta-preset-actions' },
         Button({
           kind: 'primary',
-          disabled,
+          // 没注册时没有可保存的东西：先打开开关。
+          disabled: disabled || !registered,
           onClick: () => { void savePreset(config) },
           children: t('left.dshPresetSave'),
-        }),
-        // 没登记过就没什么可清；禁用比"点了没反应"更少歧义。
-        Button({
-          kind: 'ghost',
-          disabled: busy || config.dshPreset === undefined,
-          onClick: () => { void clearPreset(config) },
-          children: t('left.dshPresetClear'),
         }),
         Button({
           kind: 'ghost',
