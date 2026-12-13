@@ -103,6 +103,8 @@ export const zh = {
   'switcher.none': '未启用',
   'switcher.exempt': '整体豁免',
   'switcher.current': '工具：{name}',
+  'switcher.pinned': '由 DSH 权限控制',
+  'switcher.pinnedHint': '当前生效的是 DSH 的权限项，插件切换器在这里不生效；请在上方的权限下拉里切换。',
 
   'error.network': '无法连接宿主',
   'error.invalid-request': '请求不合法',
@@ -206,6 +208,8 @@ export const en: Messages = {
   'switcher.none': 'Off',
   'switcher.exempt': 'Fully exempt',
   'switcher.current': 'Tools: {name}',
+  'switcher.pinned': 'Controlled by DSH permission',
+  'switcher.pinnedHint': 'A DSH permission item is in effect here; switch it from the permission selector above.',
 
   'error.network': 'Cannot reach the host',
   'error.invalid-request': 'Invalid request',

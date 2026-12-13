@@ -134,7 +134,7 @@
 </details>
 
 <details>
-<summary>14 权限项作为说明携带拒绝话术</summary>
+<summary>15 权限项作为说明携带拒绝话术</summary>
 
 展开 DSH 自己的权限菜单，选中注入项之后，输入框上方的触发器 `title` 就是该配置的拒绝话术：「本会话只能委托子 ai 执行任务。」——issue 正文要求的“作为内置权限切换时提供当前拒绝话术”就落在这里。
 
@@ -172,3 +172,34 @@ DSH 自带的权限切换在输入框上方。
 [s19]: 19-card-switch-on.png
 [s20]: 20-card-switch-off.png
 [s27]: 27-permission-menu.png
+
+<details>
+<summary>16 切换器在权限项生效时变只读</summary>
+
+会话当前生效的是已注册配置时，插件切换器显示「由 DSH 权限控制」并禁用（`aria-disabled`），点击不弹菜单——判定已经由 DSH 权限项接管，这里再给一个能点的控件只会误导。
+
+![16 切换器只读][s29]
+
+</details>
+
+<details>
+<summary>17 端到端：被拦的实机记录</summary>
+
+选中注入项后让模型调用被排除的 `read`，被拦并把拒绝原文贴回对话。
+
+![17 拦截][s30]
+
+</details>
+
+<details>
+<summary>18 撤销成功</summary>
+
+没有会话占用时关开关：登记撤掉、两个下拉变灰、无报错。
+
+![18 撤销成功][s31]
+
+</details>
+
+[s29]: 29-switcher-pinned.png
+[s30]: 30-enforce-denial.png
+[s31]: 31-revoke-ok.png
