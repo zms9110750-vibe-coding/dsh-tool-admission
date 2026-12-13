@@ -103,10 +103,40 @@ export interface PresetOccupant {
   readonly child: boolean
 }
 
+/**
+ * 会话标题。
+ *
+ * `Session` 上没有 title 字段——标题是日志里的一条 `session/title` 事件。所以从后往前
+ * 扫这条会话自己的事件，取最后一条；扫不到再看 header 上有没有现成的。
+ */
+function titleOf(session: Record<string, unknown>): string | undefined {
+  const header = session.header as { title?: unknown } | undefined
+  if (typeof header?.title === 'string' && header.title.trim() !== '') return header.title.trim()
+  try {
+    // 从日志末尾往前找最后一条 `session/title`：标题可能被自动改过多次，取最新的。
+    const log = session as {
+      seq?: unknown
+      eventAt?(seq: number): { type?: string; data?: Record<string, unknown> } | undefined
+    }
+    if (typeof log.eventAt !== 'function' || typeof log.seq !== 'number') return undefined
+    for (let index = log.seq - 1; index >= 0; index -= 1) {
+      const event = log.eventAt(index)
+      if (event?.type !== 'session/title') continue
+      const data = event.data ?? {}
+      for (const candidate of [data.title, data.text, data.name]) {
+        if (typeof candidate === 'string' && candidate.trim() !== '') return candidate.trim()
+      }
+    }
+  } catch {
+    // 读不到日志就当没有标题，退化成短 id。
+  }
+  return undefined
+}
+
 /** 会话对象上可能挂标题的位置；取不到就退化成短 id。 */
 function labelOf(agent: { session: Record<string, unknown> }): string {
   const session = agent.session as { id?: unknown; title?: unknown; header?: { title?: unknown } }
-  const raw = typeof session.title === 'string' ? session.title : session.header?.title
+  const raw = typeof session.title === 'string' ? session.title : titleOf(agent.session)
   if (typeof raw === 'string' && raw.trim() !== '') return raw.trim()
   const id = typeof session.id === 'string' ? session.id : ''
   return id === '' ? '(未知会话)' : `${id.slice(0, 8)}…`
