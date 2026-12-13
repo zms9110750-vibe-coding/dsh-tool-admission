@@ -14,6 +14,8 @@
 import { z } from 'zod'
 import type { Mode } from '../shared/types.js'
 import { dshPresetSchema } from './storage/schema.js'
+import { normalizeConfigName } from '../shared/name.js'
+import type { DshPreset } from '../shared/types.js'
 import { RegistryError } from './registry/errors.js'
 import { readableName } from './registry/keys.js'
 import type { SubagentRuleView } from './subagent/rules.js'
@@ -639,20 +641,21 @@ async function handleWrite(
         await options.registry.setListed({ group: request.group, name: request.name, listed: request.listed })
         break
       case 'setDshPreset': {
-        const key = readableName(request.group, request.name)
-        // 撤销登记 = 从 DSH 权限表里删掉这一项；改已登记的旋钮 = 让在线会话指向一个参数已变的项。
-        // 两者都会让在线会话失去（或改掉）工具边，所以都要先查占用。
-        const registered = isRegisteredPreset(options, key)
+        const key = presetKeyOf(request.group, request.name)
+        const current = currentPresetOf(options, key)
+        // 撤销一个没登记的配置是 no-op，不该走占用检查（否则会因为"找不到只读项"而 409）。
         if (request.preset === null) {
-          assertPresetUnused(options, key, request.group, request.name)
-          // 走到这里说明确实没有占用；仍把还指着它的会话兜底降成只读（防竞态）。
-          if (options.presetDemote !== undefined && options.presetDemote(key) < 0) {
-            throw new RegistryError('in-use', '无法删除：找不到可用的只读权限项，无法兜底降级。', {
-              group: request.group,
-              name: request.name,
-            })
+          if (current !== undefined) {
+            assertPresetUnused(options, key, request.group, request.name)
+            // 兜底：把还指着它的会话切到只读。找不到只读项时只是没兜底，不阻止删除——
+            // 走到这里已经确认没有占用，挡住正常撤销只会让开关关不掉。
+            options.presetDemote?.(key)
           }
-        } else if (registered) {
+        } else if (
+          current !== undefined
+          && (current.sandbox !== request.preset.sandbox || current.approval !== request.preset.approval)
+        ) {
+          // 只有真的改旋钮才需要挡；值没变的保存是 no-op。
           assertPresetUnused(options, key, request.group, request.name, '无法修改')
         }
         await options.registry.setDshPreset({
@@ -664,8 +667,8 @@ async function handleWrite(
       }
       case 'renameConfig': {
         // 改名会换 key：DSH 表里旧 key 被删、新 key 另起，在线会话记录的还是旧 key。
-        const key = readableName(request.group, request.name)
-        if (isRegisteredPreset(options, key)) {
+        const key = presetKeyOf(request.group, request.name)
+        if (currentPresetOf(options, key) !== undefined) {
           assertPresetUnused(options, key, request.group, request.name, '无法改名')
         }
         await options.registry.renameConfig({
@@ -676,8 +679,8 @@ async function handleWrite(
         break
       }
       case 'removeConfig': {
-        const key = readableName(request.group, request.name)
-        if (isRegisteredPreset(options, key)) {
+        const key = presetKeyOf(request.group, request.name)
+        if (currentPresetOf(options, key) !== undefined) {
           assertPresetUnused(options, key, request.group, request.name, '无法删除')
         }
         await options.registry.removeConfig({ group: request.group, name: request.name })
@@ -765,16 +768,23 @@ async function handleWrite(
 }
 
 /**
- * 该「组/配置」现在有没有登记 DSH 权限项。
+ * 「组/配置」的可读键。
  *
- * 用 registry 现算，而不是信任请求里的名字：规范化（`\` → `/`）发生在 registry 里，
- * 直接用原始 name 拼 key 会漏判（改名/删除的保护就形同虚设）。
+ * 配置名里的 `\` 与 `/` 等价，registry 写入时按规范化后的名字拼 key；这里必须先做同一套
+ * 规范化再拼，否则 `a\b` 这类请求会算出 `user/a\b`、查不到 `user/a/b`，占用保护被整条绕过。
  */
-function isRegisteredPreset(options: ToolAdmissionApiOptions, key: string): boolean {
+function presetKeyOf(group: string, name: string): string {
+  const normalized = normalizeConfigName(name)
+  return readableName(group, normalized.ok ? normalized.name : name)
+}
+
+/** 这条配置现在登记的权限项；没有登记（或配置不存在）返回 undefined。 */
+function currentPresetOf(options: ToolAdmissionApiOptions, key: string): DshPreset | undefined {
   try {
-    return options.registry.listConfigs().some(config => config.key === key && config.dshPreset !== undefined)
+    return options.registry.listConfigs().find(config => config.key === key)?.dshPreset
   } catch {
-    return false
+    // 读不到就当"可能登记过"：调用方据此走占用检查，而不是直接放行。
+    return { sandbox: 'read-only', approval: 'ask' }
   }
 }
 

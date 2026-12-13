@@ -491,7 +491,9 @@ export async function assemble(
     // 已登记的配置要出现在 DSH 自己的权限下拉里：激活后把它们的 preset 合并进运行中的表。
     // 拿不到权限服务只 warn，不影响准入本身（见 presets.ts）；`presetReadiness` 把这个结果
     // 透给面板——注入不可用时面板不能继续把配置从插件切换器里藏掉。
-    const presetReadiness: PresetReadiness = { ready: true }
+    // 初始为"不可用"：只有真的合并成功过才算可用。权限服务**从不到货**时 inject 回调不会跑，
+    // 若初始为 true，面板会继续藏掉配置，而 DSH 那边也没有这一项。
+    const presetReadiness: PresetReadiness = { ready: false, reason: '权限服务尚未注入' }
     installDshPresets(ctx as unknown as PresetHost, registry, presetReadiness)
     // MCP 组：一条外部组 + 一条默认预设，成员随工具表走。排在服务之后、路由之前，
     // 卸载时它先于服务被撤（订阅没了才不会在收尾阶段往注册表里写）。

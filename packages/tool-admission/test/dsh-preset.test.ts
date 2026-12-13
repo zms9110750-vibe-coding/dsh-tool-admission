@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mergePresets, occupantsOf, registrationsOf } from '../src/host/presets.js'
+import { demoteOccupants, installDshPresets, mergePresets, occupantsOf, registrationsOf } from '../src/host/presets.js'
 import type { DshPresetSpec, PresetHost, PresetSource } from '../src/host/presets.js'
 import { dshPresetSchema } from '../src/host/storage/schema.js'
 
@@ -103,10 +103,10 @@ test('合并：话术变了也要重写（DSH 用它当权限弹层的说明）'
   assert.equal(table['user/a']?.description, '新')
 })
 
-test('占用：缺权限服务时不是"没人用"，而是读不全', () => {
+test('占用：权限服务缺失时"没人能选"是可靠结论（不会锁死管理操作）', () => {
   const probe = occupantsOf(host({}), 'user/a')
   assert.deepEqual(probe.list, [])
-  assert.equal(probe.reliable, false)
+  assert.equal(probe.reliable, true)
 })
 
 test('占用：读单个会话的权限抛错时同样算读不全', () => {
@@ -130,4 +130,61 @@ test('占用：正常读数给出命中的会话与标题', () => {
   }), 'user/a')
   assert.equal(probe.reliable, true)
   assert.deepEqual(probe.list.map(one => [one.id, one.label]), [['s1', '调研']])
+})
+
+test('占用：权限服务根本不在时，"没人能选"是可靠结论', () => {
+  const probe = occupantsOf(host({ agents: { list: () => [] } }), 'user/a')
+  assert.equal(probe.reliable, true)
+  assert.deepEqual(probe.list, [])
+})
+
+test('降级：表里没有只读项时返回 -1，调用方据此不假装成功', () => {
+  const moved: string[] = []
+  const n = demoteOccupants(host({
+    permissionPresets: {
+      current: () => 'user/a',
+      set: (_session: unknown, name: string) => { moved.push(name) },
+      presets: { 'workspace-write': { sandbox: 'workspace-write' } },
+    },
+    agents: { list: () => [{ session: { id: 's1' } }] },
+  }), 'user/a')
+  assert.equal(n, -1)
+  assert.deepEqual(moved, [])
+})
+
+test('降级：只读到只读项，且不会把自己当成目标', () => {
+  const moved: string[] = []
+  const n = demoteOccupants(host({
+    permissionPresets: {
+      current: () => 'user/a',
+      set: (_session: unknown, name: string) => { moved.push(name) },
+      presets: { 'user/a': { sandbox: 'read-only' }, 'viewer': { sandbox: 'read-only' } },
+    },
+    agents: { list: () => [{ session: { id: 's1' } }] },
+  }), 'user/a')
+  assert.equal(n, 1)
+  assert.deepEqual(moved, ['viewer'])
+})
+
+test('注入就绪：服务一直不到货时保持不可用，不会假装注入成功', () => {
+  const readiness = { ready: false, reason: '权限服务尚未注入' }
+  installDshPresets(host({}), source([]), readiness)
+  assert.equal(readiness.ready, false)
+})
+
+test('注入就绪：合并成功后才变可用', () => {
+  const readiness = { ready: false, reason: '权限服务尚未注入' }
+  const table: Record<string, DshPresetSpec> = {}
+  const scopeHost = {
+    ...host({}),
+    inject: (_deps: readonly string[], callback: (scope: PresetHost) => unknown) => {
+      callback({ ...host({ permissionPresets: { presets: table } }), logger: () => ({ warn: () => {} }) })
+      return undefined
+    },
+  }
+  installDshPresets(scopeHost, source([
+    { key: 'user/a', name: '甲', dshPreset: { sandbox: 'read-only', approval: 'ask' } },
+  ]), readiness)
+  assert.equal(readiness.ready, true)
+  assert.deepEqual(Object.keys(table), ['user/a'])
 })

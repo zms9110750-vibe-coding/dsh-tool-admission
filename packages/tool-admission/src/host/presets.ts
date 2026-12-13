@@ -197,8 +197,11 @@ export function occupantsOf(host: PresetHost, key: string): OccupantProbe {
     const agents = host.get('agents') as {
       list?(): readonly { session: { id?: string } & Record<string, unknown> }[]
     } | undefined
-    // 缺服务 = 读不到，不是"没有占用"。
-    if (permission?.current === undefined || agents?.list === undefined) return { list: [], reliable: false }
+    // 权限服务根本不在：没有任何会话能选中这一项（DSH 那边没有它），所以"没有占用"是**可靠**的。
+    // 这种情况不能算读不全，否则没有组合权限服务的宿主上，改名/删除/撤销会被全部锁死。
+    if (permission?.current === undefined) return { list: [], reliable: true }
+    // 服务在、但读不到会话表：无法枚举，按读不全处理。
+    if (agents?.list === undefined) return { list: [], reliable: false }
     const out: PresetOccupant[] = []
     let reliable = true
     for (const agent of agents.list()) {
@@ -244,7 +247,10 @@ export function demoteOccupants(host: PresetHost, key: string): number {
       list?(): readonly { session: Record<string, unknown> }[]
     } | undefined
     if (service?.current === undefined || service.set === undefined || agents?.list === undefined) return -1
-    const target = Object.keys(service.presets ?? {}).find(name => service.presets?.[name]?.sandbox === 'read-only')
+    const target = Object.keys(service.presets ?? {})
+      // 不能选自己：撤销的那一项本身可能就是"沙箱为只读"的。
+      .filter(name => name !== key && service.presets?.[name]?.sandbox === 'read-only')
+      .sort()[0]
     if (target === undefined) return -1
     let changed = 0
     for (const agent of agents.list()) {
