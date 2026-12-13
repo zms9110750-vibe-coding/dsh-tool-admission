@@ -276,8 +276,8 @@ test('apply 返回时装配已经完成：不等 storageDomain，也不再挂任
 
   assert.deepEqual(
     fake.deps(),
-    [['connection']],
-    '唯一的注入点是 HTTP 半端等 connection；storage 与 storageDomain 都不再出现在装配里',
+    [['permissionPresets'], ['connection']],
+    '注入点只有两处：把已登记的配置合进 DSH 权限表（等 permissionPresets）、HTTP 半端等 connection；storage 与 storageDomain 都不再出现在装配里',
   )
   assert.ok(fake.record.hook, 'apply 返回后主闸已经挂上')
   assert.ok(fake.record.guard, 'apply 返回后兜底闸已经挂上')

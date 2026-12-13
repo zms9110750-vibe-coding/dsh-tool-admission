@@ -41,7 +41,7 @@ interface PresetServiceLike {
   presets?: Record<string, DshPresetSpec>
 }
 
-const LOG_NAME = 'tool-admission:presets'
+const LOG_NAME = 'tool-admission'
 
 /**
  * 把当前登记的配置合并进表里，并把不再登记的 key 撤掉。
