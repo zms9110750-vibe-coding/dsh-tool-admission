@@ -15,6 +15,7 @@ import { z } from 'zod'
 import type { Mode } from '../shared/types.js'
 import { dshPresetSchema } from './storage/schema.js'
 import { RegistryError } from './registry/errors.js'
+import { readableName } from './registry/keys.js'
 import type { SubagentRuleView } from './subagent/rules.js'
 import type {
   ActiveConfig,
@@ -139,6 +140,7 @@ export type ApiErrorCode =
   | 'invalid'
   | 'storage'
   | 'would-break'
+  | 'in-use'
   | 'internal'
 
 /** 失败信封里的错误对象；面板按 `code` 本地化，`field` 做表单内联。 */
@@ -172,6 +174,11 @@ export interface ToolAdmissionApiOptions {
   readonly rules?: SubagentRulePort
   /** 宿主 UI 策略；缺省按 `{ showSwitcher: true }`（保持既有部署行为不变）。 */
   readonly ui?: UiView
+  /**
+   * 某个权限项正在被哪些会话使用；`setDshPreset: null`（撤销登记）时用它挡住删除。
+   * 缺省时不做占用检查（保持既有单测/宿主接线可用）。
+   */
+  readonly presetOccupants?: (key: string) => readonly string[]
   /** 内部错误留痕；不改变响应内容。 */
   readonly onError?: (error: unknown) => void
 }
@@ -434,6 +441,7 @@ const KIND_STATUS: Readonly<Record<string, number>> = {
   invalid: 400,
   storage: 500,
   'would-break': 409,
+  'in-use': 409,
 }
 
 /** 把注册表错误折成 HTTP 状态与面板可显示的字段；未知形状一律 500 且不泄露原文。 */
@@ -608,13 +616,27 @@ async function handleWrite(
       case 'setListed':
         await options.registry.setListed({ group: request.group, name: request.name, listed: request.listed })
         break
-      case 'setDshPreset':
+      case 'setDshPreset': {
+        // 撤销登记 = 从 DSH 权限表里删掉这一项。还有会话选着它时不能删：
+        // 删掉后那些会话会静默回落到内置项，限制直接消失，界面上还看不出来。
+        if (request.preset === null && options.presetOccupants !== undefined) {
+          const key = readableName(request.group, request.name)
+          const occupants = options.presetOccupants(key)
+          if (occupants.length > 0) {
+            throw new RegistryError(
+              'in-use',
+              `无法删除：${occupants.length} 个会话正在使用这个权限项（${occupants.slice(0, 5).join('、')}${occupants.length > 5 ? ' 等' : ''}）。先把这些会话的权限切走，再回来删除。`,
+              { group: request.group, name: request.name },
+            )
+          }
+        }
         await options.registry.setDshPreset({
           group: request.group,
           name: request.name,
           preset: request.preset,
         })
         break
+      }
       case 'renameConfig':
         await options.registry.renameConfig({
           group: request.group,

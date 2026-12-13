@@ -57,7 +57,7 @@ import { isEditingSession } from './edit/marks.js'
 import { installToolAdmissionHttp } from './http.js'
 import type { ToolInfo } from './api.js'
 import { installMcpGroup, mcpServerOf } from './mcp-group.js'
-import { installDshPresets, pinnedConfigOf, registeredKeysOf } from './presets.js'
+import { installDshPresets, occupantsOf, pinnedConfigOf, registeredKeysOf } from './presets.js'
 import type { PresetHost } from './presets.js'
 import { SubagentRules } from './subagent/rules.js'
 import { openSubagentStorage, SUBAGENT_DATABASE_SEGMENTS } from './subagent/store.js'
@@ -501,6 +501,8 @@ export async function assemble(
       try {
         installToolAdmissionHttp(ctx as unknown as Context, registry, {
           degraded,
+          // 撤销登记前先看有没有会话还选着这一项：有就拒绝删除，让用户先去切走。
+          presetOccupants: (key: string) => occupantsOf(ctx as unknown as PresetHost, key),
           // 行配置没法下发到浏览器（boot 行只带 inject/external/immediately），
           // 所以 UI 开关由这里读配置、经快照告诉面板。
           ui: { showSwitcher: config.showSwitcher },

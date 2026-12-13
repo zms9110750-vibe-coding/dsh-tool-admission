@@ -6,7 +6,7 @@
  * 消息本身保持中文原文（面板直接展示），`field/group/name/target` 给结构化定位。
  */
 
-export type RegistryErrorKind = 'not-found' | 'locked' | 'invalid' | 'storage' | 'would-break'
+export type RegistryErrorKind = 'not-found' | 'locked' | 'invalid' | 'storage' | 'would-break' | 'in-use'
 
 export interface RegistryErrorDetails {
   /** 出错的字段：`name`、`ref`、`edges`、`mode`、`prompt`、`listed`、`config` 等。 */

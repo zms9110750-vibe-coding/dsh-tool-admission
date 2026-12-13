@@ -95,6 +95,34 @@ export function registeredKeysOf(source: PresetSource): ReadonlySet<string> {
 }
 
 /**
+ * 正在使用某个权限项的会话。
+ *
+ * 只认**显式选中**（`current(session)` 正好等于这个 key）的在线会话；离线/归档会话
+ * 读不到权限状态，只能由调用方按"删漏了下次启动再清"处理。
+ */
+export function occupantsOf(host: PresetHost, key: string): readonly string[] {
+  try {
+    const permission = host.get('permissionPresets') as { current?(session: unknown): string } | undefined
+    const agents = host.get('agents') as { list?(): readonly { session: { id?: string } & Record<string, unknown> }[] } | undefined
+    if (permission?.current === undefined || agents?.list === undefined) return []
+    const out: string[] = []
+    for (const agent of agents.list()) {
+      try {
+        if (permission.current(agent.session) !== key) continue
+      } catch {
+        // 单个会话读不到权限（投影没建好、会话刚开始）就当它没占用。
+        continue
+      }
+      out.push(agent.session.id ?? '(未知会话)')
+    }
+    return out
+  } catch (error) {
+    host.logger(LOG_NAME).warn('failed to read preset occupancy', error)
+    return []
+  }
+}
+
+/**
  * 「会话当前生效的权限项是哪条配置」——只看**显式选中**的那一项。
  *
  * `permissionPresets.current(session)` 的算法是：先看 `permission/preset` 记录还匹不匹配

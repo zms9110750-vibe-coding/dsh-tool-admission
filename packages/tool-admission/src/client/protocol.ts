@@ -184,6 +184,7 @@ export type ApiErrorCode =
   | 'invalid'
   | 'storage'
   | 'would-break'
+  | 'in-use'
   | 'internal'
 
 /** 服务端错误 + 客户端本地的传输错误（`network` 只在这里出现）。 */

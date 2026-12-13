@@ -57,6 +57,8 @@ export interface InstallToolAdmissionHttpOptions {
   readonly rules?: SubagentRulePort
   /** 宿主 UI 策略；缺省按 `{ showSwitcher: true }`。 */
   readonly ui?: UiView
+  /** 某个权限项正在被哪些会话使用；撤销登记前用它挡住删除。 */
+  readonly presetOccupants?: (key: string) => readonly string[]
 }
 
 /**
@@ -89,6 +91,7 @@ export function installToolAdmissionHttp(
     ...(options.listTools === undefined ? {} : { listTools: options.listTools }),
     ...(options.rules === undefined ? {} : { rules: options.rules }),
     ...(options.ui === undefined ? {} : { ui: options.ui }),
+    ...(options.presetOccupants === undefined ? {} : { presetOccupants: options.presetOccupants }),
     onError: (error) => {
       warn(ctx, error)
     },
