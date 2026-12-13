@@ -188,6 +188,42 @@ export function occupantsOf(host: PresetHost, key: string): readonly PresetOccup
 }
 
 /**
+ * 兜底：把还在指着这个 key 的会话降成只读。
+ *
+ * 正常路径走不到这里——根会话占用会被挡在删除之前，子代理又根本不带这个 key。
+ * 留着是防"保不齐":只要还有会话指着它，删掉后它们会静默回落到内置项，限制直接消失；
+ * 与其放宽，不如先把它按到只读。
+ * @returns 被降级的会话数。
+ */
+export function demoteOccupants(host: PresetHost, key: string, target = 'read-only'): number {
+  try {
+    const permission = host.get('permissionPresets') as {
+      current?(session: unknown): string
+      set?(session: unknown, name: string): void
+    } | undefined
+    const agents = host.get('agents') as {
+      list?(): readonly { session: Record<string, unknown> }[]
+    } | undefined
+    if (permission?.current === undefined || permission.set === undefined || agents?.list === undefined) return 0
+    let changed = 0
+    for (const agent of agents.list()) {
+      try {
+        if (permission.current(agent.session) !== key) continue
+        permission.set(agent.session, target)
+        changed += 1
+      } catch {
+        // 单个会话切不动就跳过；它最多维持原样，不会因此放宽。
+      }
+    }
+    if (changed > 0) host.logger(LOG_NAME).warn(`demoted ${changed} session(s) from ${key} to ${target}`)
+    return changed
+  } catch (error) {
+    host.logger(LOG_NAME).warn('failed to demote sessions off a removed preset', error)
+    return 0
+  }
+}
+
+/**
  * 「会话当前生效的权限项是哪条配置」——只看**显式选中**的那一项。
  *
  * `permissionPresets.current(session)` 的算法是：先看 `permission/preset` 记录还匹不匹配

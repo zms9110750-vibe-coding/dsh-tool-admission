@@ -63,6 +63,8 @@ export interface InstallToolAdmissionHttpOptions {
     readonly label: string
     readonly child: boolean
   }[]
+  /** 删除权限项前把仍指着它的会话降级（兜底）。 */
+  readonly presetDemote?: (key: string) => void
 }
 
 /**
@@ -96,6 +98,7 @@ export function installToolAdmissionHttp(
     ...(options.rules === undefined ? {} : { rules: options.rules }),
     ...(options.ui === undefined ? {} : { ui: options.ui }),
     ...(options.presetOccupants === undefined ? {} : { presetOccupants: options.presetOccupants }),
+    ...(options.presetDemote === undefined ? {} : { presetDemote: options.presetDemote }),
     onError: (error) => {
       warn(ctx, error)
     },

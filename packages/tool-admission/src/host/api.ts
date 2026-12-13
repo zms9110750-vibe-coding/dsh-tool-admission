@@ -183,6 +183,11 @@ export interface ToolAdmissionApiOptions {
     readonly label: string
     readonly child: boolean
   }[]
+  /**
+   * 删除权限项之前，把仍指着它的会话降级（兜底：正常路径走不到）。
+   * 缺省时不做降级。
+   */
+  readonly presetDemote?: (key: string) => void
   /** 内部错误留痕；不改变响应内容。 */
   readonly onError?: (error: unknown) => void
 }
@@ -638,6 +643,10 @@ async function handleWrite(
               { group: request.group, name: request.name },
             )
           }
+        }
+        // 走到这里说明没有根会话占用；万一还有别的会话指着它（子代理），先降成只读再删。
+        if (request.preset === null && options.presetDemote !== undefined) {
+          options.presetDemote(readableName(request.group, request.name))
         }
         await options.registry.setDshPreset({
           group: request.group,
