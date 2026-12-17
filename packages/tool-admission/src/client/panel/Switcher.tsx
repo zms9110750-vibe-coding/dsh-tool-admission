@@ -166,14 +166,28 @@ export function SessionSwitcher(props: SwitcherProps): unknown {
   if (!visible) return null
 
   const snapshot = state.snapshot
-  const candidates = (snapshot?.candidates ?? []).filter(candidate => candidate.group === USER_GROUP)
+  // 注册给 DSH 的配置在 DSH 自己的权限下拉里，这里不再列：同一个会话的权限只该有一个入口。
+  // 但注入层没起来（DSH 没组合权限服务、合表失败）时不能藏——那边没有、这边也没有，等于凭空消失。
+  // 只过滤菜单，不动 Host 的 candidates——左栏的候选开关还要按原值显示。
+  const injected = snapshot?.dshPresets?.ready !== false
+  const registered = new Set(
+    injected
+      ? (snapshot?.configs ?? []).filter(config => config.dshPreset !== undefined).map(config => config.key)
+      : [],
+  )
+  const candidates = (snapshot?.candidates ?? [])
+    .filter(candidate => candidate.group === USER_GROUP)
+    .filter(candidate => !registered.has(`${candidate.group}/${candidate.name}`))
   const activeKey = snapshot?.active.find(item => item.group === USER_GROUP)?.config.key ?? null
   const active = candidates.find(candidate => `${candidate.group}/${candidate.name}` === activeKey) ?? null
+  // 当前生效的是已注册给 DSH 的配置：它已经从菜单里过滤掉了，这里再让它"看起来是未启用"
+  // 就是错的（而且点哪个都不会生效——判定已由 DSH 权限项接管）。所以整个开关变只读。
+  const pinned = activeKey !== null && registered.has(activeKey)
   // 豁免会话里"没有生效配置"不是"未启用"：它根本没套任何配置（组默认也不套）。
   // 两者在线上都是 `active: []`，只有 `snapshot.exempt` 能区分。
   const exempt = isExemptView(snapshot)
   const noneLabel = exempt ? t('switcher.exempt') : t('switcher.none')
-  const label = active === null ? noneLabel : active.display
+  const label = pinned ? t('switcher.pinned') : active === null ? noneLabel : active.display
 
   const rows: MenuRow[] = [
     { key: '__off', name: null, label: noneLabel, checked: activeKey === null },
@@ -270,12 +284,14 @@ export function SessionSwitcher(props: SwitcherProps): unknown {
   React.createElement('button', {
     type: 'button',
     ref: (element: HTMLElement | null) => { buttonRef.current = element },
-    className: 'ta-sw-btn',
+    className: pinned ? 'ta-sw-btn pinned' : 'ta-sw-btn',
     'aria-haspopup': 'menu',
-    'aria-expanded': open,
+    'aria-expanded': pinned ? false : open,
+    'aria-disabled': pinned ? true : undefined,
     'aria-label': t('switcher.current', { name: label }),
-    title: t('switcher.current', { name: label }),
-    onClick: toggle,
+    title: pinned ? t('switcher.pinnedHint') : t('switcher.current', { name: label }),
+    // 生效项由 DSH 权限接管时，这里的切换不会生效：不弹菜单，免得给一个假控件。
+    onClick: pinned ? undefined : toggle,
   },
   React.createElement(PanelIcon, { size: 18 }),
   ),

@@ -4,7 +4,7 @@
  * 应该只看到「组 / 配置 / 可读名」，看不到 U+001F 复合键与表结构。
  */
 
-import type { ConfigNode, EdgeState, Mode } from '../../shared/types.js'
+import type { ConfigNode, DshPreset, EdgeState, Mode } from '../../shared/types.js'
 import type { WouldBreakConflict, WouldBreakReason } from './errors.js'
 
 /** 配置的来源。只有 `user` 的配置是用户自建、改动直接写自身；其余两类有基线。 */
@@ -25,7 +25,7 @@ export type RegistryChangeKind =
   | 'provider-registered'
 
 /** 编辑方法改的是哪一类条目；`target` 指明具体是哪个工具边、哪条引用或哪个新名字。 */
-export type ConfigField = 'edges' | 'refs' | 'mode' | 'prompt' | 'listed'
+export type ConfigField = 'edges' | 'refs' | 'mode' | 'prompt' | 'listed' | 'dshPreset'
 
 /**
  * `tool-admission/changed` 的载荷。
@@ -117,6 +117,13 @@ export interface ConfigView {
   readonly prompt: string
   readonly dirty: DirtyState
   readonly source: ConfigSource
+  /**
+   * 注册给 DSH 的权限项；缺省 = 没注册。
+   *
+   * 只描述"这条配置登记了什么"，不代表已经把它写进 DSH：落盘与生效是两件事，
+   * 视图只回答存了什么，免得面板显示的东西和存储对不上。
+   */
+  readonly dshPreset?: DshPreset
 }
 
 /** 组的激活快照；`working` 是组的全局开关，不工作的组也会出现在这里，由调用方决定怎么用。 */
@@ -285,6 +292,18 @@ export interface SetListedParams {
   readonly group: string
   readonly name: string
   readonly listed: boolean
+}
+
+/**
+ * 登记这条配置对应的 DSH 权限项；只对用户配置有效。
+ *
+ * `preset: null` 表示清除登记（回到普通配置），不另开一个 `clearDshPreset`：
+ * 两者写的是同一个字段、同一条校验路径，分两个 op 只会让面板多一个必须记住的分支。
+ */
+export interface SetDshPresetParams {
+  readonly group: string
+  readonly name: string
+  readonly preset: DshPreset | null
 }
 
 /** 改名：只允许用户配置，新名走与建配置同一套规范化与重名校验。 */

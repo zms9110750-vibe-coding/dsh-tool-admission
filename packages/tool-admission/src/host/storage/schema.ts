@@ -28,6 +28,21 @@ export const LEGACY_UNIT_NAME = 'tool_admission'
 /** 我们自己的元数据表：版本、创建时间、认领标记、上次打开的 profile。 */
 export const META_TABLE = 'admission_meta'
 
+/**
+ * 一条配置「注册给 DSH 的权限项」。
+ *
+ * 两个值都必填：DSH 的 preset 就是"沙箱模式 + 审批策略"一对，缺一个写进去也不完整。
+ * 枚举只在这里写一遍——存储校验、注册表复查、HTTP 请求体共用它，否则三处各写一份，
+ * 迟早会漂移成"存得进、发得出、读不回"。
+ *
+ * 用 `strictObject` 而不是 `object`：多一个字段说明写的人以为这里能表达更多东西，
+ * 静默丢弃比报错更难查。
+ */
+export const dshPresetSchema = z.strictObject({
+  sandbox: z.enum(['read-only', 'workspace-write', 'danger-full-access']),
+  approval: z.enum(['ask', 'never']),
+})
+
 /** 物理记录表前缀；与旧版 `u_<unit>_<table>` 逐字一致。 */
 export const RECORD_TABLE_PREFIX = 'u_tool_admission_'
 
@@ -54,6 +69,13 @@ const configRecordSchema = z.object({
    * 读取侧一律按 `listed === true` 判真，不把"缺字段"当候选。
    */
   listed: z.boolean().optional(),
+  /**
+   * 注册给 DSH 的权限项；没有这个字段就是"没注册"，按普通配置对待。
+   *
+   * 同样做成可选：旧行没有它必须继续合法，所以**不升** `TOOL_ADMISSION_VERSION`。
+   * 行里表达"没注册"的方式是**键缺失**而不是 `null`——与 `dirty_configs` 的可选字段同一套约定。
+   */
+  dshPreset: dshPresetSchema.optional(),
 })
 
 /** 基线边：`unset` 不落库（没有行就是无关），但类型保留三态以便上层统一处理。 */
@@ -263,6 +285,7 @@ export function sessionStateKey(session: string, group: string): string {
 
 export type GroupRecord = z.infer<typeof groupRecordSchema>
 export type ConfigRecord = z.infer<typeof configRecordSchema>
+export type DshPresetRecord = z.infer<typeof dshPresetSchema>
 export type EdgeRecord = z.infer<typeof edgeRecordSchema>
 export type RefRecord = z.infer<typeof refRecordSchema>
 export type DirtyEdgeRecord = z.infer<typeof dirtyEdgeRecordSchema>

@@ -57,6 +57,19 @@ export interface InstallToolAdmissionHttpOptions {
   readonly rules?: SubagentRulePort
   /** 宿主 UI 策略；缺省按 `{ showSwitcher: true }`。 */
   readonly ui?: UiView
+  /** 某个权限项正在被哪些会话使用；撤销登记前用它挡住删除。 */
+  readonly presetOccupants?: (key: string) => {
+    readonly list: readonly {
+      readonly id: string
+      readonly label: string
+      readonly child: boolean
+    }[]
+    readonly reliable: boolean
+  }
+  /** 删除权限项前把仍指着它的会话降级（兜底）；返回 `-1` 表示找不到只读项。 */
+  readonly presetDemote?: (key: string) => number
+  /** 注入层能不能用；快照据此告诉面板是否继续隐藏已登记的配置。 */
+  readonly presetReadiness?: () => { readonly ready: boolean; readonly reason?: string }
 }
 
 /**
@@ -89,6 +102,9 @@ export function installToolAdmissionHttp(
     ...(options.listTools === undefined ? {} : { listTools: options.listTools }),
     ...(options.rules === undefined ? {} : { rules: options.rules }),
     ...(options.ui === undefined ? {} : { ui: options.ui }),
+    ...(options.presetOccupants === undefined ? {} : { presetOccupants: options.presetOccupants }),
+    ...(options.presetDemote === undefined ? {} : { presetDemote: options.presetDemote }),
+    ...(options.presetReadiness === undefined ? {} : { presetReadiness: options.presetReadiness }),
     onError: (error) => {
       warn(ctx, error)
     },

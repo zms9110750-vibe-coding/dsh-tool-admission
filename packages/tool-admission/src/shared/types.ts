@@ -10,6 +10,27 @@ export type EdgeState = 'include' | 'exclude' | 'unset'
 export type Mode = 'whitelist' | 'blacklist'
 
 /**
+ * DSH 的沙箱模式。
+ * 取值与 `@deepseek-ai/dsh-sandbox` 的 `SandboxMode` 逐字一致：这条配置要写进 DSH 的
+ * `permissionPresets` 表，多一个字它就不认。
+ */
+export type SandboxMode = 'read-only' | 'workspace-write' | 'danger-full-access'
+
+/** DSH 的审批策略。理由同上：值是 `permissionPresets` 的契约，不是本插件自己的枚举。 */
+export type ApprovalPolicy = 'ask' | 'never'
+
+/**
+ * 一条用户配置「注册给 DSH 的权限项」的值。
+ *
+ * 只存两个旋钮，不存显示名/说明：DSH 的权限项本来就只是这两项；
+ * 显示名要跟着配置名走，存进库只会给"改名后显示名不动"留下一个坑。
+ */
+export interface DshPreset {
+  readonly sandbox: SandboxMode
+  readonly approval: ApprovalPolicy
+}
+
+/**
  * 一个配置。
  * `refs` 只装"包含"引用——"无关"的引用根本不存在，所以这里没有引用三态。
  */

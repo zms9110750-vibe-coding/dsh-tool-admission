@@ -132,6 +132,47 @@ export const STYLES = `
 .ta-switch.on::after { left: 16px; }
 .ta-switch:disabled { opacity: .5; cursor: default; }
 
+/* 候选开关右边的「›」：登记 DSH 权限项的入口。
+   外壳 span 只负责"已登记"的高亮，按钮本身沿用 .ta-icon，
+   所以行宽只多一个图标按钮的宽度，不改变现有布局。 */
+.ta-more { display: inline-flex; flex: none; }
+.ta-more .ta-icon { display: inline-flex; align-items: center; justify-content: center; padding: 2px 4px; }
+/* 折角箭头：收起朝右，展开转 90° 朝下。内联 SVG，线宽和尺寸不跟字体走。 */
+.ta-more-glyph { display: block; width: 15px; height: 15px; transition: transform .12s ease; }
+.ta-more-glyph.open { transform: rotate(90deg); }
+.ta-more.on .ta-icon { color: var(--dsw-alias-brand-primary); font-weight: 700; }
+
+/* 权限项卡片：行内一块，插在这条配置和它下面一条之间。
+   不 portal、不定位，所以跟着列表滚动；上下各留一点间距，看起来像插进去的一张卡。 */
+.ta-preset-card {
+  box-sizing: border-box;
+  display: flex; flex-direction: column; gap: 8px;
+  margin: 4px 2px 8px; padding: 10px; border-radius: 10px;
+  border: 1px solid var(--dsw-alias-border-l2);
+  background: var(--dsw-alias-bg-layer-1); color: var(--dsw-alias-label-primary);
+  font: inherit; font-size: 12px;
+}
+.ta-preset-card * { box-sizing: border-box; }
+.ta-preset-warn { font-size: 10px; color: var(--dsw-alias-state-error-primary, #c0392b); line-height: 1.5; }
+/* 标题行：左边标题、右边「注册」开关。 */
+.ta-preset-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.ta-preset-title { font-size: 12px; font-weight: 600; }
+.ta-preset-sub {
+  font-size: 11px; color: var(--dsw-alias-label-tertiary);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.ta-preset-field {
+  display: flex; flex-direction: column; gap: 4px;
+  font-size: 11px; color: var(--dsw-alias-label-secondary);
+}
+.ta-preset-select {
+  height: 28px; border-radius: 7px; padding: 0 6px; font: inherit; font-size: 12px;
+  border: 1px solid var(--dsw-alias-border-l3); background: var(--dsw-alias-bg-layer-1);
+  color: inherit;
+}
+.ta-preset-select:disabled { opacity: .6; }
+.ta-preset-actions { display: flex; gap: 8px; }
+
 .ta-msg { margin-top: 10px; border-top: 1px solid var(--dsw-alias-border-l1); padding-top: 10px; flex: none; }
 .ta-msg-title { font-size: 12px; color: var(--dsw-alias-label-secondary); margin-bottom: 6px; }
 .ta-textarea {

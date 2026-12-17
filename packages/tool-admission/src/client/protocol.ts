@@ -14,6 +14,18 @@ export type Mode = 'whitelist' | 'blacklist'
 export type EdgeState = 'include' | 'exclude' | 'unset'
 export type ConfigSource = 'user' | 'registrant' | 'provider'
 
+/** DSH 的沙箱模式；取值必须与 Host 侧 `shared/types.ts` 的 `SandboxMode` 逐字一致。 */
+export type SandboxMode = 'read-only' | 'workspace-write' | 'danger-full-access'
+
+/** DSH 的审批策略；同上，值直接写进 DSH 的权限项，不能自造。 */
+export type ApprovalPolicy = 'ask' | 'never'
+
+/** 一条配置登记给 DSH 的权限项；缺省 = 没登记。 */
+export interface DshPreset {
+  readonly sandbox: SandboxMode
+  readonly approval: ApprovalPolicy
+}
+
 /** 脏覆盖明细；`refs`/`edges` 是"哪一条有覆盖"，与 `applied` 无关。 */
 export interface DirtyState {
   readonly present: boolean
@@ -48,6 +60,11 @@ export interface ConfigView {
   readonly prompt: string
   readonly dirty: DirtyState
   readonly source: ConfigSource
+  /**
+   * 这条配置登记给 DSH 的权限项；缺省 = 没登记（老 Host 也永远不下发它）。
+   * 读的一律是 `!== undefined`，不要拿 `null` 当"没有"。
+   */
+  readonly dshPreset?: DshPreset
 }
 
 /** 组的只读视图；`display` 是"语言 → 显示名"。 */
@@ -146,6 +163,13 @@ export interface Snapshot {
    * 也不套），光看 `active` 会把"整体豁免"说成"未启用"。
    */
   readonly exempt?: boolean
+  /**
+   * 权限项注入层当前能不能用。
+   *
+   * `ready: false` 时不要按 `dshPreset` 过滤切换器：DSH 那边没有这一项，藏了就两个入口都没了。
+   * 字段缺省视为可用（老宿主）。
+   */
+  readonly dshPresets?: { readonly ready: boolean; readonly reason?: string }
   /** 键为「组/配置」；没有坏图时缺省。 */
   readonly broken?: Readonly<Record<string, BrokenView>>
   /**
@@ -167,6 +191,7 @@ export type ApiErrorCode =
   | 'invalid'
   | 'storage'
   | 'would-break'
+  | 'in-use'
   | 'internal'
 
 /** 服务端错误 + 客户端本地的传输错误（`network` 只在这里出现）。 */
@@ -277,6 +302,11 @@ export type WriteRequest =
   | (WriteBase & { readonly op: 'resetConfig' })
   | (WriteBase & { readonly op: 'removeConfig' })
   | (WriteBase & { readonly op: 'setListed'; readonly listed: boolean })
+  /**
+   * 登记/清除这条配置的 DSH 权限项。`preset: null` = 清除。
+   * 字段名叫 `preset` 而不是 `dshPreset`：它描述"设成什么值"，与 Host 请求体逐字一致。
+   */
+  | (WriteBase & { readonly op: 'setDshPreset'; readonly preset: DshPreset | null })
   | (WriteBase & { readonly op: 'renameConfig'; readonly newName: string })
   | (WriteBase & { readonly op: 'clearRefOverride'; readonly ref: string })
   | (WriteBase & { readonly op: 'clearEdgeOverride'; readonly tool: string })

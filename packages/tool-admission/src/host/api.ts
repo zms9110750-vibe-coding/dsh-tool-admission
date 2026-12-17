@@ -13,7 +13,11 @@
 
 import { z } from 'zod'
 import type { Mode } from '../shared/types.js'
+import { dshPresetSchema } from './storage/schema.js'
+import { normalizeConfigName } from '../shared/name.js'
+import type { DshPreset } from '../shared/types.js'
 import { RegistryError } from './registry/errors.js'
+import { readableName } from './registry/keys.js'
 import type { SubagentRuleView } from './subagent/rules.js'
 import type {
   ActiveConfig,
@@ -125,6 +129,13 @@ export interface Snapshot {
   readonly ui: UiView
   /** 坏图视图，键为「组/配置」；没有坏图或未提供 `brokenOf` 时缺省。 */
   readonly broken?: Readonly<Record<string, BrokenView>>
+  /**
+   * 权限项注入层当前能不能用。
+   *
+   * 不可用时面板不能把已登记的配置从插件切换器里藏掉——DSH 那边没有这一项，
+   * 藏了就等于两个入口都没有。缺省视为可用（老宿主行为不变）。
+   */
+  readonly dshPresets?: { readonly ready: boolean; readonly reason?: string }
 }
 
 /** 协议层错误码；`not-found`/`locked`/`invalid`/`storage`/`would-break` 与注册表 `kind` 同名。 */
@@ -138,6 +149,7 @@ export type ApiErrorCode =
   | 'invalid'
   | 'storage'
   | 'would-break'
+  | 'in-use'
   | 'internal'
 
 /** 失败信封里的错误对象；面板按 `code` 本地化，`field` 做表单内联。 */
@@ -171,6 +183,26 @@ export interface ToolAdmissionApiOptions {
   readonly rules?: SubagentRulePort
   /** 宿主 UI 策略；缺省按 `{ showSwitcher: true }`（保持既有部署行为不变）。 */
   readonly ui?: UiView
+  /**
+   * 某个权限项正在被哪些会话使用；`setDshPreset: null`（撤销登记）时用它挡住删除。
+   * 缺省时不做占用检查（保持既有单测/宿主接线可用）。
+   */
+  readonly presetOccupants?: (key: string) => {
+    readonly list: readonly {
+      readonly id: string
+      readonly label: string
+      readonly child: boolean
+    }[]
+    /** 读不全时必须是 false：调用方据此拒绝删除，而不是当成"没占用"。 */
+    readonly reliable: boolean
+  }
+  /**
+   * 删除权限项之前，把仍指着它的会话降级（兜底）。
+   * 返回 `-1` 表示找不到可用的只读项，此时不允许删除。
+   */
+  readonly presetDemote?: (key: string) => number
+  /** 注入层能不能用；快照用它决定面板是继续隐藏还是把配置留在切换器里。 */
+  readonly presetReadiness?: () => { readonly ready: boolean; readonly reason?: string }
   /** 内部错误留痕；不改变响应内容。 */
   readonly onError?: (error: unknown) => void
 }
@@ -250,6 +282,19 @@ const setListedRequest = z.strictObject({
   op: z.literal('setListed'),
   ...writeBase,
   listed: z.boolean(),
+})
+
+/**
+ * 登记/清除这条配置的 DSH 权限项。
+ *
+ * `preset: null` 就是清除（键名沿用面板的 `preset`，不叫 `dshPreset`：写请求里的
+ * 字段描述的是"要设成什么值"，不是配置行上的字段名）。非法取值由 `dshPresetSchema`
+ * 就地折成 `invalid-request`，不需要 handler 再判一遍。
+ */
+const setDshPresetRequest = z.strictObject({
+  op: z.literal('setDshPreset'),
+  ...writeBase,
+  preset: dshPresetSchema.nullable(),
 })
 
 const renameConfigRequest = z.strictObject({
@@ -356,6 +401,7 @@ const setRulesRequest = z.strictObject({
 const writeRequests = [
   addConfigRequest,
   setListedRequest,
+  setDshPresetRequest,
   renameConfigRequest,
   removeConfigRequest,
   clearRefOverrideRequest,
@@ -395,6 +441,7 @@ const OP_NAMES: readonly string[] = [
   'rules',
   'addConfig',
   'setListed',
+  'setDshPreset',
   'renameConfig',
   'removeConfig',
   'clearRefOverride',
@@ -418,6 +465,7 @@ const KIND_STATUS: Readonly<Record<string, number>> = {
   invalid: 400,
   storage: 500,
   'would-break': 409,
+  'in-use': 409,
 }
 
 /** 把注册表错误折成 HTTP 状态与面板可显示的字段；未知形状一律 500 且不泄露原文。 */
@@ -592,16 +640,52 @@ async function handleWrite(
       case 'setListed':
         await options.registry.setListed({ group: request.group, name: request.name, listed: request.listed })
         break
-      case 'renameConfig':
+      case 'setDshPreset': {
+        const key = presetKeyOf(request.group, request.name)
+        const current = currentPresetOf(options, key)
+        // 撤销一个没登记的配置是 no-op，不该走占用检查（否则会因为"找不到只读项"而 409）。
+        if (request.preset === null) {
+          if (current !== undefined) {
+            assertPresetUnused(options, key, request.group, request.name)
+            // 兜底：把还指着它的会话切到只读。找不到只读项时只是没兜底，不阻止删除——
+            // 走到这里已经确认没有占用，挡住正常撤销只会让开关关不掉。
+            options.presetDemote?.(key)
+          }
+        } else if (
+          current !== undefined
+          && (current.sandbox !== request.preset.sandbox || current.approval !== request.preset.approval)
+        ) {
+          // 只有真的改旋钮才需要挡；值没变的保存是 no-op。
+          assertPresetUnused(options, key, request.group, request.name, '无法修改')
+        }
+        await options.registry.setDshPreset({
+          group: request.group,
+          name: request.name,
+          preset: request.preset,
+        })
+        break
+      }
+      case 'renameConfig': {
+        // 改名会换 key：DSH 表里旧 key 被删、新 key 另起，在线会话记录的还是旧 key。
+        const key = presetKeyOf(request.group, request.name)
+        if (currentPresetOf(options, key) !== undefined) {
+          assertPresetUnused(options, key, request.group, request.name, '无法改名')
+        }
         await options.registry.renameConfig({
           group: request.group,
           name: request.name,
           newName: request.newName,
         })
         break
-      case 'removeConfig':
+      }
+      case 'removeConfig': {
+        const key = presetKeyOf(request.group, request.name)
+        if (currentPresetOf(options, key) !== undefined) {
+          assertPresetUnused(options, key, request.group, request.name, '无法删除')
+        }
         await options.registry.removeConfig({ group: request.group, name: request.name })
         break
+      }
       case 'clearRefOverride':
         await options.registry.clearRefOverride({
           group: request.group,
@@ -683,8 +767,61 @@ async function handleWrite(
   }
 }
 
+/**
+ * 「组/配置」的可读键。
+ *
+ * 配置名里的 `\` 与 `/` 等价，registry 写入时按规范化后的名字拼 key；这里必须先做同一套
+ * 规范化再拼，否则 `a\b` 这类请求会算出 `user/a\b`、查不到 `user/a/b`，占用保护被整条绕过。
+ */
+function presetKeyOf(group: string, name: string): string {
+  const normalized = normalizeConfigName(name)
+  return readableName(group, normalized.ok ? normalized.name : name)
+}
+
+/** 这条配置现在登记的权限项；没有登记（或配置不存在）返回 undefined。 */
+function currentPresetOf(options: ToolAdmissionApiOptions, key: string): DshPreset | undefined {
+  try {
+    return options.registry.listConfigs().find(config => config.key === key)?.dshPreset
+  } catch {
+    // 读不到就当"可能登记过"：调用方据此走占用检查，而不是直接放行。
+    return { sandbox: 'read-only', approval: 'ask' }
+  }
+}
+
+/**
+ * 有会话正指着这一项时，拒绝改动它的身份（改名、删除、撤登记、改旋钮）。
+ *
+ * 读不全（`reliable === false`）同样拒绝：这类操作会让在线会话静默失去工具边，
+ * 宁可挡住让人先确认，也不能在"不知道"的情况下放行。
+ */
+function assertPresetUnused(
+  options: ToolAdmissionApiOptions,
+  key: string,
+  group: string,
+  name: string,
+  prefix = '无法删除',
+): void {
+  if (options.presetOccupants === undefined) return
+  const probe = options.presetOccupants(key)
+  if (!probe.reliable) {
+    throw new RegistryError('in-use', `${prefix}：读不到会话的权限状态，无法确认没有人在用这一项。`, { group, name })
+  }
+  if (probe.list.length === 0) return
+  const mains = probe.list.filter(one => !one.child)
+  const names = (mains.length > 0 ? mains : probe.list).map(one => one.label).join('、')
+  throw new RegistryError(
+    'in-use',
+    mains.length > 0
+      ? `${prefix}：主会话正在使用这个权限项（${names}）。先把它们的权限切走，再回来。`
+      : `${prefix}：子代理会话正在使用这个权限项（${names}）。`,
+    { group, name },
+  )
+}
+
 /** 出错时的定位补位；注册表错误自带的字段会覆盖这里。 */
-function writeContext(request: WriteInput): { group?: string; name?: string; target?: string } {
+function writeContext(
+  request: WriteInput,
+): { group?: string; name?: string; target?: string } {
   const name = 'name' in request && request.name !== null ? request.name : undefined
   const base: { group?: string; name?: string; target?: string } = {
     ...('group' in request ? { group: request.group } : {}),
@@ -758,6 +895,7 @@ function buildSnapshot(
     toolsScope: tools.toolsScope,
     ui,
     ...(broken === undefined ? {} : { broken }),
+    ...(options.presetReadiness === undefined ? {} : { dshPresets: options.presetReadiness() }),
   }
 }
 
