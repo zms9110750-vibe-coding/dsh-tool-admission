@@ -1,32 +1,92 @@
-name: ci
+# CI：PR 门禁 + PR 合并后的 ci 产物。
+#
+# 复制到目标仓库后，直接修改下面 job 的 with 参数（language、paths、mode 等）。
+# 参数属于这份 workflow 文件，不依赖仓库变量。一个仓库有多个语言或多个项目集时，
+# 可以复制本 workflow 文件或复制 job/调用，分别配置不同参数；如果多份 CI 都提供
+# 必需检查，请给 compile-check 设置不同的 job name 并分别配置分支保护。
+# compile-check 和 test job 只接受 language、paths；其余参数只在 ci job 使用。
+#
+# language：csharp / js / ts
+# paths：可选，项目/项目集路径；用 JSON 数组字符串或换行分隔，'[]' 表示扫盘
+# （GitHub reusable workflow 输入不支持原生数组类型）
+# mode：runtime-dependent / self-contained
+# platforms：self-contained 模式的平台列表（JSON 数组）
+# semver：是否按标准语义化版本处理版本字符串
+# version-source：auto / semver / release / value
+# version：版本作用对象名字，或 version-source=value 时的显式版本字符串
+# version-metadata：版本的 + 元数据内容，不带前导 +
+#
+# 分支保护或规则集：把作业 `compile-check` 设为 required status check。
+# 共享 workflow 无法修改仓库设置，这一步必须由仓库管理员完成。
+
+name: CI
+
 on:
-  push:
-    branches: [master]
   pull_request:
+    types: [opened, synchronize, reopened, closed]
+
 permissions:
   contents: read
+
 jobs:
-  test:
+  # 合并前编译门禁。测试由独立 test 作业处理，不影响这个必需状态检查。
+  compile-check:
+    name: compile-check
+    if: ${{ github.event.action != 'closed' }}
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: packages/tool-admission
+    permissions:
+      contents: read
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - name: Checkout
+        uses: actions/checkout@v4
         with:
-          node-version: 24.21.0
-          cache: npm
-          cache-dependency-path: packages/tool-admission/package-lock.json
-      - run: npm ci
-      - run: npm run build
-      - run: npm test
-      - run: npm run build:client
-      - run: npx tsc -p tsconfig.client.json
-      - run: npm version "$(node -p "require('./package.json').version")-ci.${GITHUB_RUN_NUMBER}" --no-git-tag-version
-      - run: npm pack
-      - uses: actions/upload-artifact@v4
+          fetch-depth: 0
+          fetch-tags: true
+          persist-credentials: false
+
+      - name: Compile check
+        uses: zms9110750-vibe-coding/.github/actions/compile@main
         with:
-          name: dsh-tool-admission-ci-${{ github.run_number }}
-          path: packages/tool-admission/*.tgz
-          retention-days: 30
+          language: ts
+          paths: '["packages/tool-admission/package.json"]'
+
+  # 独立测试流程：不参与 compile-check 必需状态检查，也不改变编译门禁结果。
+  test:
+    name: test
+    if: ${{ github.event.action != 'closed' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+          persist-credentials: false
+
+      - name: Run tests
+        uses: zms9110750-vibe-coding/.github/actions/test@main
+        with:
+          language: ts
+          paths: '["packages/tool-admission/package.json"]'
+
+  # PR 合并后触发 ci：使用项目元数据版本并上传 Actions artifact（保留 90 天）。
+  ci:
+    name: ci
+    if: ${{ github.event.action == 'closed' && github.event.pull_request.merged == true }}
+    permissions:
+      contents: write
+      actions: write
+      issues: write
+    uses: zms9110750-vibe-coding/.github/.github/workflows/pipeline.yml@main
+    with:
+      stage: ci
+      language: ts
+      paths: '["packages/tool-admission/package.json"]'
+      mode: runtime-dependent
+      platforms: '[]'
+      semver: false
+      version-source: auto
+      version: ''
+      version-metadata: ''
