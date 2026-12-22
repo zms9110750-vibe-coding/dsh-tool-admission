@@ -1,81 +1,45 @@
+# dev：合并带版本作用对象的 PR 后创建 dev 预览发布。
+#
+# 复制到目标仓库后，直接修改下面 job 的 with 参数（language、paths、mode 等）。
+# 参数属于这份 workflow 文件，不依赖仓库变量。多个语言或多个项目集时，复制本
+# workflow 文件并分别修改参数。
+#
+# 版本作用对象规则由共享 workflow 读取本次 PR 的里程碑与 label 自动判定：
+#   SemVer -> 逻辑发版，release -> 项目元数据，有效版本字符串 -> 直接使用。
+#   PR 没有版本作用对象、里程碑与版本 label 名字不同或名字不合法时不触发。
+# 发布方式：有效版本字符串同时发布全部项目；SemVer / release 按项目独立发布。
+# 独立发布先在比较 job 中对比已发布 Release 的产物，只有变化项目才进入后续打包发布；
+# 未变化项目不创建 tag/Release，也不占用阶段序号，草稿不参与比较。
+
 name: dev
+
 on:
   pull_request:
     types: [closed]
+
 permissions:
   contents: write
+  actions: write
+  issues: write
+
+# 发布串行化；queue: max 避免新触发取消已排队的发布。
 concurrency:
   group: release-${{ github.repository }}
   cancel-in-progress: false
+  queue: max
+
 jobs:
-  release:
-    runs-on: ubuntu-latest
-    if: github.event.pull_request.merged == true
-    defaults:
-      run:
-        working-directory: packages/tool-admission
-    env:
-      GH_TOKEN: ${{ github.token }}
-      MILESTONE: ${{ github.event.pull_request.milestone.title }}
-      MERGE_SHA: ${{ github.event.pull_request.merge_commit_sha }}
-      PR_TITLE: ${{ github.event.pull_request.title }}
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: master
-          fetch-depth: 0
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24.21.0
-          cache: npm
-          cache-dependency-path: packages/tool-admission/package-lock.json
-      - run: npm ci
-      - run: npm run build
-      - name: 解析版本基数与目标提交
-        run: |
-          set -euo pipefail
-          if [ -z "${MILESTONE}" ] || [ "${MILESTONE}" = "null" ]; then
-            echo "pull request has no milestone; skipping"
-            echo "SKIP=true" >> "${GITHUB_ENV}"
-            exit 0
-          fi
-          if ! printf '%s' "${MILESTONE}" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
-            echo "milestone title '${MILESTONE}' is not a version (expected X.Y.Z); failing" >&2
-            exit 1
-          fi
-          if [ -z "${MERGE_SHA}" ] || [ "${MERGE_SHA}" = "null" ]; then
-            echo "pull_request.merge_commit_sha is empty; refusing to guess the merge commit" >&2
-            exit 1
-          fi
-          echo "BASE=${MILESTONE}" >> "${GITHUB_ENV}"
-          echo "TARGET=${MERGE_SHA}" >> "${GITHUB_ENV}"
-      - name: 计算 dev 序号并去重
-        if: env.SKIP != 'true'
-        run: |
-          set -euo pipefail
-          git fetch --tags --force origin
-          max=-1
-          for tag in $(git tag --list "v${BASE}-dev.*" | sort -V); do
-            commit="$(git rev-list -n 1 "${tag}")"
-            if [ "${commit}" = "${TARGET}" ]; then
-              echo "same commit already released as ${tag}"
-              echo "SKIP=true" >> "${GITHUB_ENV}"
-              exit 0
-            fi
-            n="${tag##*.}"
-            if [ "${n}" -gt "${max}" ]; then max="${n}"; fi
-          done
-          echo "N=$((max + 1))" >> "${GITHUB_ENV}"
-          echo "TAG=v${BASE}-dev.$((max + 1))" >> "${GITHUB_ENV}"
-      - name: 打 tag 并发布
-        if: env.SKIP != 'true'
-        run: |
-          set -euo pipefail
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git tag -a "${TAG}" "${TARGET}" -m "${PR_TITLE}"
-          git push origin "refs/tags/${TAG}"
-          npm version "${BASE}-dev.${N}" --no-git-tag-version
-          npm pack
-          gh release create "${TAG}" ./*.tgz --prerelease --verify-tag \
-            --title "${TAG}" --notes "${PR_TITLE} (${TARGET:0:7})"
+  dev:
+    name: dev
+    if: ${{ github.event.pull_request.merged == true }}
+    uses: zms9110750-vibe-coding/.github/.github/workflows/pipeline.yml@main
+    with:
+      stage: dev
+      language: ts
+      paths: '["packages/tool-admission/package.json"]'
+      mode: runtime-dependent
+      platforms: '[]'
+      semver: false
+      version-source: auto
+      version: ''
+      version-metadata: ''

@@ -72,11 +72,11 @@
 ```powershell
 cd packages/tool-admission
 npm ci                  # 或 npm install
-npm run build           # tsc → lib/
-npm run build:client    # esbuild → lib/client.js
+npm run build           # tsc → lib/，并执行 build:client → lib/client.js
+npm run build:client    # 只重跑 esbuild → lib/client.js
 ```
 
-漏掉 `build`，`main` 指向的 `lib/index.js` 就不存在；漏掉 `build:client`，页面加载不到 `lib/client.js`。
+`npm run build` 已包含 host 编译与客户端构建；漏掉它，`main` 指向的 `lib/index.js` 和页面加载的 `lib/client.js` 都不存在。
 
 安装入口两条：
 
@@ -183,12 +183,12 @@ npm run build:client    # esbuild → lib/client.js
 命令：
 
 ```powershell
-npm run build         # tsc → lib/（host 半端 + 类型）
+npm run build         # tsc → lib/（host 半端 + 类型）+ build:client
 npm run build:client  # esbuild → lib/client.js（浏览器半端，单文件）
 npm test              # tsc -p tsconfig.test.json → lib-test/，再 node --test
 ```
 
-`lib/` 与 `lib-test/` 都是产物、不入库；**装之前必须两个 build 都跑**，link 安装不会替你编译。
+`lib/` 与 `lib-test/` 都是产物、不入库；**装之前必须跑 `npm run build`**（它会同时执行 `build:client`），link 安装不会替你编译。
 
 改动时的三个注意：
 
