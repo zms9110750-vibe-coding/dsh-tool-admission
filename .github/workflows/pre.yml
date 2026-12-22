@@ -41,4 +41,4 @@ jobs:
       semver: false
       version-source: auto
       version: ''
-      version-metadata: ''
+      version-metadata: 'dsh0.2.2-rc.2'
